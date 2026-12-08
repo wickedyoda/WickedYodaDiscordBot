@@ -33,6 +33,78 @@ def server_emoji_catalog(emojis) -> list[dict]:
     return sorted(catalog, key=lambda item: item["name"].lower())
 
 
+_EMOJI_SEQUENCE_RANGES = (
+    (0x1F000, 0x1FAFF),  # pictographs, flags, skin tones, symbols
+    (0x2600, 0x27BF),  # misc symbols and dingbats
+    (0x2B00, 0x2BFF),  # arrows and geometric shapes
+    (0x2190, 0x21FF),  # arrows
+    (0x2300, 0x23FF),  # technical symbols (hourglass, watch, eject)
+    (0x25A0, 0x25FF),  # geometric shapes
+    (0x2900, 0x297F),  # supplemental arrows
+    (0xE0020, 0xE007F),  # tag characters (subdivision flags)
+)
+_EMOJI_SEQUENCE_SINGLES = {
+    0x00A9,
+    0x00AE,
+    0x203C,
+    0x2049,
+    0x20E3,
+    0x200D,
+    0x2122,
+    0x2139,
+    0x24C2,
+    0x3030,
+    0x303D,
+    0x3297,
+    0x3299,
+    0xFE0E,
+    0xFE0F,
+}
+
+
+def _is_one_grapheme(text: str) -> bool:
+    """One reaction means one emoji: two side by side would be rejected by Discord."""
+    if "\u200d" in text:
+        return True  # ZWJ-composed sequence, e.g. a family or a kiss
+    bases = 0
+    regional = 0
+    for char in text:
+        code_point = ord(char)
+        if code_point in {0x20E3, 0xFE0E, 0xFE0F} or 0x1F3FB <= code_point <= 0x1F3FF:
+            continue
+        if 0xE0020 <= code_point <= 0xE007F:
+            continue
+        if 0x1F1E6 <= code_point <= 0x1F1FF:
+            regional += 1
+            continue
+        bases += 1
+    return bases + regional // 2 == 1
+
+
+def _is_emoji_sequence(text: str) -> bool:
+    """True when every character belongs to an emoji sequence.
+
+    Not a full Unicode emoji grammar — a code-point whitelist. It accepts ZWJ
+    sequences and flags while rejecting words, so 'hello' fails before the API
+    is troubled, and Discord remains the final judge of exotic sequences.
+    """
+    if not text or len(text) > 16:
+        return False
+    for char in text:
+        code_point = ord(char)
+        if code_point < 0x80:
+            # keycap sequences only: # * 0-9 plus the combining enclosing keycap
+            if char.isdigit() or char in "#*":
+                continue
+            return False
+        if code_point in _EMOJI_SEQUENCE_SINGLES:
+            continue
+        if any(start <= code_point <= end for start, end in _EMOJI_SEQUENCE_RANGES):
+            continue
+        return False
+    return True
+
+
 def resolve_menu_emoji(raw, catalog: list[dict]) -> str:
     """Turn whatever was typed into a string Discord accepts as a reaction.
 
@@ -65,7 +137,7 @@ def resolve_menu_emoji(raw, catalog: list[dict]) -> str:
 
     if text.startswith("<") or text.endswith(">"):
         raise MenuEmojiError(f"{text} is not a valid emoji")
-    if any(char.isspace() for char in text) or len(text) > 8:
+    if not _is_emoji_sequence(text) or not _is_one_grapheme(text):
         raise MenuEmojiError(f"{text!r} is not a single emoji")
     return text
 

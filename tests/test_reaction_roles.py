@@ -497,9 +497,16 @@ def test_foreign_emoji_id_is_rejected() -> None:
 
 def test_unicode_emoji_is_trimmed_and_junk_is_rejected() -> None:
     assert resolve_menu_emoji(" 😎 ", CATALOG) == "😎"
-    for junk in ("", "   ", "Verified Adult", "<:broken>"):
+    for junk in ("", "   ", "Verified Adult", "<:broken>", "hello", "😎😎"):
         with pytest.raises(MenuEmojiError):
             resolve_menu_emoji(junk, CATALOG)
+
+
+def test_composed_unicode_sequences_are_one_emoji() -> None:
+    # ZWJ, skin tone, flag and keycap sequences are valid even though they are
+    # many code points — a length check would reject them.
+    for sequence in ("👩🏻‍❤️‍💋‍👨🏽", "👨‍👩‍👧‍👦", "🇬🇧", "1️⃣", "👍🏽"):
+        assert resolve_menu_emoji(sequence, CATALOG) == sequence
 
 
 def test_page_offers_the_server_emoji_picker(tmp_path: Path, monkeypatch) -> None:

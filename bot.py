@@ -5431,6 +5431,14 @@ def run_web_get_reaction_roles(guild_id: int) -> dict:
 
 
 def run_web_manage_reaction_roles(payload: dict, actor_email: str, guild_id: int) -> dict:
+    if isinstance(payload, dict) and str(payload.get("emoji") or "").strip():
+        guild = bot.get_guild(int(guild_id))
+        if guild is not None:
+            try:
+                payload = dict(payload)
+                payload["emoji"] = resolve_menu_emoji(payload.get("emoji"), server_emoji_catalog(guild.emojis))
+            except MenuEmojiError as exc:
+                return {"ok": False, "error": str(exc)}
     try:
         result = _reaction_role_web().run_web_manage_reaction_roles(payload, actor_email, int(guild_id))
     except Exception:
@@ -5494,19 +5502,22 @@ async def _post_reaction_role_message(
     if skipped:
         # Never leave a half-built menu behind: the embed promises roles the
         # reactions cannot deliver.
+        link = f"https://discord.com/channels/{int(guild_id)}/{int(channel_id)}/{int(message.id)}"
+        cleanup_note = " The message was removed."
         try:
             await message.delete()
         except discord.HTTPException:
             logger.warning("Could not delete the rejected reaction role menu %s", message.id)
+            cleanup_note = f" The message could not be removed — delete it manually: {link}"
         record_action_safe(
             action="reaction_role_message",
             status="failed",
             moderator=actor_label,
             target=str(message.id),
-            reason=truncate_log_text("rejected: " + ", ".join(skipped)),
+            reason=truncate_log_text(f"rejected: {', '.join(skipped)};{cleanup_note}"),
             guild=str(int(guild_id)),
         )
-        raise RuntimeError("Discord rejected these reactions: " + ", ".join(skipped))
+        raise RuntimeError("Discord rejected these reactions: " + ", ".join(skipped) + "." + cleanup_note)
 
     record_action_safe(
         action="reaction_role_message",
