@@ -1,6 +1,7 @@
 import asyncio
 import concurrent.futures
 import csv
+import hashlib
 import http.client
 import importlib.util
 import io
@@ -52,6 +53,19 @@ from app.moderation_ext import (
     match_regex_rules,
     url_allowed,
 )
+from app.reaction_role_web_callbacks import ReactionRolesWebCallbacks
+from app.reaction_roles import (
+    delete_reaction_role_mapping,
+    delete_reaction_role_mappings_for_message,
+    find_reaction_role_mapping_by_key,
+    list_reaction_role_mappings,
+    normalize_reaction_role_emoji,
+    normalize_reaction_role_message_id,
+    reaction_role_emoji_key_from_payload,
+    save_reaction_role_mapping,
+    set_reaction_role_mapping_status,
+)
+from app.reaction_roles_schema import ensure_reaction_roles_schema_locked
 from app.translation import TranslationStore, get_lang_for_flag
 from core.bot_constants import (
     COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
@@ -5208,12 +5222,358 @@ def run_web_manage_role_access_mappings(payload: dict, actor_email: str, guild_i
     return {"ok": False, "error": "Role access callback is not configured."}
 
 
+# --- Reaction roles --------------------------------------------------------
+#
+# Mappings live in the shared action database (guild_id, message_id, emoji_key)
+# and are read on every reaction. The web admin writes them through the same
+# store, so a mapping saved in the browser takes effect on the next reaction
+# without a restart.
+
+_REACTION_ROLES_LOCK = threading.Lock()
+_REACTION_ROLES_CONN: sqlite3.Connection | None = None
+_REACTION_ROLE_MUTATION_LOCK: asyncio.Lock | None = None
+_REACTION_ROLE_MUTATION_LOOP = None
+
+
+def _reaction_role_mutation_lock() -> asyncio.Lock:
+    """A lock per running loop, so a reconnect or a test loop cannot inherit a stale one."""
+    global _REACTION_ROLE_MUTATION_LOCK, _REACTION_ROLE_MUTATION_LOOP
+    loop = asyncio.get_running_loop()
+    if _REACTION_ROLE_MUTATION_LOCK is None or _REACTION_ROLE_MUTATION_LOOP is not loop:
+        _REACTION_ROLE_MUTATION_LOCK = asyncio.Lock()
+        _REACTION_ROLE_MUTATION_LOOP = loop
+    return _REACTION_ROLE_MUTATION_LOCK
+
+
+_REACTION_ROLE_WEB: ReactionRolesWebCallbacks | None = None
+REACTION_ROLE_REASON = "Reaction role"
+
+
+def _reaction_roles_connection() -> sqlite3.Connection:
+    """One connection, serialised by _REACTION_ROLES_LOCK.
+
+    Reactions are hot: opening (and leaking) a connection per reaction would
+    cost more than the indexed lookup itself.
+    """
+    global _REACTION_ROLES_CONN
+    if _REACTION_ROLES_CONN is None:
+        conn = sqlite3.connect(ACTION_DB_PATH, timeout=10, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        _REACTION_ROLES_CONN = conn
+    return _REACTION_ROLES_CONN
+
+
+def _ensure_reaction_roles_schema() -> None:
+    # Deliberately not the cached connection: closing that here would leave
+    # every later lookup holding a closed handle.
+    conn = sqlite3.connect(ACTION_DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        with _REACTION_ROLES_LOCK:
+            ensure_reaction_roles_schema_locked(conn)
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def build_web_actor_audit_label(actor_email: str) -> str:
+    """Pseudonymise the web operator for the audit log (never store the address)."""
+    normalized = str(actor_email or "").strip().lower()
+    if not normalized:
+        return "web_user:unknown"
+    salt = str(os.getenv("WEB_AUDIT_HASH_SECRET", "") or "wickedyoda-web-audit-label").encode("utf-8")
+    return "web_user:" + hashlib.sha256(salt + normalized.encode("utf-8")).hexdigest()[:16]
+
+
+async def _fetch_reaction_role_message(channel, message_id: int):
+    return await channel.fetch_message(int(message_id))
+
+
+def _validate_reaction_role_message_for_guild(guild_id: int, channel_id: int, message_id: int) -> dict:
+    """Confirm the message exists where the admin says it does.
+
+    The web form takes a message ID, which is easy to mistype and easy to
+    copy from the wrong channel; validating here stops a mapping being saved
+    that could never fire.
+    """
+    try:
+        guild = bot.get_guild(int(guild_id))
+        if guild is None:
+            return {"ok": False, "error": "That server is not available to the bot."}
+        channel = guild.get_channel(int(channel_id)) if int(channel_id or 0) > 0 else None
+        if channel is None:
+            return {"ok": False, "error": "Choose a channel the bot can see."}
+        if not isinstance(channel, (discord.TextChannel, discord.Thread)):
+            return {"ok": False, "error": "Reaction roles need a text channel or thread."}
+        loop = getattr(bot, "loop", None)
+        if loop is None or loop.is_closed():
+            return {"ok": False, "error": "The bot is not connected to Discord right now."}
+        future = asyncio.run_coroutine_threadsafe(_fetch_reaction_role_message(channel, int(message_id)), loop)
+        message = future.result(timeout=15)
+        preview = " ".join(str(message.content or "").split())[:120]
+        return {
+            "ok": True,
+            "channel_name": str(getattr(channel, "name", "") or ""),
+            "preview": preview,
+            "author_id": int(getattr(message.author, "id", 0) or 0),
+        }
+    except discord.NotFound:
+        return {"ok": False, "error": "No message with that ID exists in the selected channel."}
+    except discord.Forbidden:
+        return {"ok": False, "error": "The bot cannot read that channel."}
+    except Exception as exc:
+        logger.warning("Reaction role message validation failed: %s", exc)
+        return {"ok": False, "error": "Discord could not validate that message right now."}
+
+
+def _validate_reaction_role_role_for_guild(guild_id: int, role_id: int) -> dict:
+    guild = bot.get_guild(int(guild_id))
+    if guild is None:
+        return {"ok": False, "error": "That server is not available to the bot."}
+    role = guild.get_role(int(role_id or 0))
+    if role is None:
+        return {"ok": False, "error": "Choose a role that exists in this server."}
+    if role.is_default():
+        return {"ok": False, "error": "The @everyone role cannot be handed out by reaction."}
+    if role.managed:
+        return {"ok": False, "error": "That role is managed by an integration and cannot be assigned manually."}
+    me = guild.me
+    if me is None:
+        return {"ok": False, "error": "The bot is not a member of this server."}
+    if not me.guild_permissions.manage_roles:
+        return {"ok": False, "error": "The bot needs the Manage Roles permission to do this."}
+    if role >= me.top_role:
+        return {"ok": False, "error": "The role must sit below the bot's highest role in the role list."}
+    return {"ok": True}
+
+
+def _reaction_role_web() -> ReactionRolesWebCallbacks:
+    global _REACTION_ROLE_WEB
+    if _REACTION_ROLE_WEB is None:
+        _REACTION_ROLE_WEB = ReactionRolesWebCallbacks(
+            normalize_target_guild_id=lambda guild_id: int(guild_id),
+            normalize_reaction_role_emoji=normalize_reaction_role_emoji,
+            normalize_reaction_role_message_id=normalize_reaction_role_message_id,
+            list_reaction_role_mappings=lambda gid: list_reaction_role_mappings(_reaction_roles_connection, _REACTION_ROLES_LOCK, gid),
+            save_reaction_role_mapping=lambda gid, **kwargs: save_reaction_role_mapping(
+                _reaction_roles_connection, _REACTION_ROLES_LOCK, gid, **kwargs
+            ),
+            set_reaction_role_mapping_status=lambda gid, **kwargs: set_reaction_role_mapping_status(
+                _reaction_roles_connection, _REACTION_ROLES_LOCK, gid, **kwargs
+            ),
+            delete_reaction_role_mapping=lambda gid, **kwargs: delete_reaction_role_mapping(
+                _reaction_roles_connection, _REACTION_ROLES_LOCK, gid, **kwargs
+            ),
+            build_web_actor_audit_label=build_web_actor_audit_label,
+            record_action_safe=record_action_safe,
+            truncate_log_text=truncate_log_text,
+            logger=logger,
+            validate_reaction_role_message_for_guild=_validate_reaction_role_message_for_guild,
+            validate_reaction_role_role_for_guild=_validate_reaction_role_role_for_guild,
+        )
+    return _REACTION_ROLE_WEB
+
+
+def _reaction_role_assignable_roles(guild_id: int) -> list[dict]:
+    guild = bot.get_guild(int(guild_id))
+    if guild is None or guild.me is None:
+        return []
+    top_role = guild.me.top_role
+    options: list[dict] = []
+    for role in sorted(guild.roles, key=lambda item: item.position, reverse=True):
+        if role.is_default() or role.managed or role >= top_role:
+            continue
+        options.append(
+            {
+                "id": int(role.id),
+                "name": role.name,
+                "color": str(role.color),
+                "position": int(role.position),
+            }
+        )
+    return options
+
+
 def run_web_get_reaction_roles(guild_id: int) -> dict:
-    return {"ok": False, "error": "Reaction roles callback is not configured."}
+    try:
+        payload = _reaction_role_web().run_web_get_reaction_roles(int(guild_id))
+    except Exception:
+        logger.exception("Failed to load reaction roles for web admin")
+        return {"ok": False, "error": "Unexpected error while loading reaction roles."}
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        return payload if isinstance(payload, dict) else {"ok": False, "error": "Reaction roles are unavailable."}
+
+    guild = bot.get_guild(int(guild_id))
+    role_names = {int(role.id): role.name for role in guild.roles} if guild is not None else {}
+    channels = []
+    if hasattr(bot, "build_web_channel_options"):
+        channels = [item for item in bot.build_web_channel_options(guild_id=int(guild_id)) if item.get("type") == "text"]
+    channel_names = {int(item["id"]): str(item.get("name") or "") for item in channels}
+
+    mappings = []
+    for mapping in payload.get("mappings") or []:
+        item = dict(mapping)
+        role_id = int(item.get("role_id") or 0)
+        item["role_name"] = role_names.get(role_id, "")
+        item["role_exists"] = bool(item["role_name"])
+        item["channel_name"] = channel_names.get(int(item.get("channel_id") or 0), "")
+        mappings.append(item)
+
+    payload["mappings"] = mappings
+    payload["channels"] = channels
+    payload["roles"] = _reaction_role_assignable_roles(int(guild_id))
+    payload["guild"] = {"id": guild.id, "name": guild.name} if guild is not None else None
+    return payload
 
 
 def run_web_manage_reaction_roles(payload: dict, actor_email: str, guild_id: int) -> dict:
-    return {"ok": False, "error": "Reaction roles callback is not configured."}
+    try:
+        result = _reaction_role_web().run_web_manage_reaction_roles(payload, actor_email, int(guild_id))
+    except Exception:
+        logger.exception("Failed to manage reaction roles from web admin")
+        return {"ok": False, "error": "Failed to update reaction roles."}
+    if not isinstance(result, dict) or not result.get("ok"):
+        return result if isinstance(result, dict) else {"ok": False, "error": "Failed to update reaction roles."}
+    return run_web_get_reaction_roles(int(guild_id)) | {"message": result.get("message", "Reaction roles updated.")}
+
+
+async def _post_reaction_role_message(
+    guild_id: int,
+    channel_id: int,
+    title: str,
+    description: str,
+    entries: list[dict],
+    status: str,
+    actor_label: str,
+) -> dict:
+    guild = bot.get_guild(int(guild_id))
+    if guild is None:
+        raise RuntimeError("That server is not available to the bot.")
+    channel = guild.get_channel(int(channel_id))
+    if not isinstance(channel, discord.TextChannel):
+        raise RuntimeError("Choose a text channel the bot can post in.")
+
+    embed = discord.Embed(
+        title=title or "Self-assignable roles",
+        description=description or "React below to add or remove a role.",
+        color=discord.Color.blurple(),
+    )
+    for entry in entries:
+        embed.add_field(name=f"{entry['emoji_text']}  {entry['role_name']}", value="\u200b", inline=False)
+    embed.set_footer(text="React to assign • un-react to remove")
+
+    message = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    saved = 0
+    skipped: list[str] = []
+    for entry in entries:
+        try:
+            await message.add_reaction(entry["emoji_text"])
+        except (discord.HTTPException, TypeError):
+            skipped.append(entry["role_name"])
+            continue
+        await asyncio.to_thread(
+            save_reaction_role_mapping,
+            _reaction_roles_connection,
+            _REACTION_ROLES_LOCK,
+            int(guild_id),
+            channel_id=int(channel_id),
+            message_id=int(message.id),
+            emoji=entry["emoji_text"],
+            role_id=int(entry["role_id"]),
+            status=status,
+            emoji_text=entry["emoji_text"],
+        )
+        saved += 1
+
+    record_action_safe(
+        action="reaction_role_message",
+        status="success",
+        moderator=actor_label,
+        target=str(message.id),
+        reason=truncate_log_text(f"posted in #{channel.name} with {saved} mapping(s)"),
+        guild=str(int(guild_id)),
+    )
+    return {"message_id": int(message.id), "saved": saved, "skipped": skipped, "channel_name": channel.name}
+
+
+def run_web_create_reaction_role_message(payload: dict, actor_email: str, guild_id: int) -> dict:
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "Invalid payload."}
+    try:
+        channel_id = int(str(payload.get("channel_id") or "0").strip())
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Choose a valid channel."}
+    raw_entries = payload.get("entries") or []
+    if not isinstance(raw_entries, list) or not raw_entries:
+        return {"ok": False, "error": "Add at least one emoji and role pair."}
+
+    entries: list[dict] = []
+    seen_keys: set[str] = set()
+    for raw in raw_entries:
+        if not isinstance(raw, dict):
+            continue
+        emoji = normalize_reaction_role_emoji(raw.get("emoji"))
+        if emoji is None:
+            continue
+        try:
+            role_id = int(str(raw.get("role_id") or "0").strip())
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Every row needs a role."}
+        validation = _validate_reaction_role_role_for_guild(int(guild_id), role_id)
+        if not validation.get("ok"):
+            return {"ok": False, "error": str(validation.get("error") or "That role cannot be assigned.")}
+        if emoji["emoji_key"] in seen_keys:
+            return {"ok": False, "error": f"The emoji {emoji['emoji_text']} is used twice."}
+        seen_keys.add(emoji["emoji_key"])
+        guild = bot.get_guild(int(guild_id))
+        role = guild.get_role(role_id) if guild is not None else None
+        entries.append(
+            {
+                "emoji_text": emoji["emoji_text"],
+                "emoji_key": emoji["emoji_key"],
+                "role_id": role_id,
+                "role_name": role.name if role is not None else str(role_id),
+            }
+        )
+
+    if not entries:
+        return {"ok": False, "error": "Add at least one emoji and role pair."}
+    if len(entries) > 20:
+        return {"ok": False, "error": "A role menu is limited to 20 reactions."}
+
+    status = str(payload.get("status") or "active").strip().lower()
+    if status not in {"active", "paused", "disabled"}:
+        return {"ok": False, "error": "Status must be active, paused, or disabled."}
+
+    loop = getattr(bot, "loop", None)
+    if loop is None or loop.is_closed():
+        return {"ok": False, "error": "The bot is not connected to Discord right now."}
+    try:
+        future = asyncio.run_coroutine_threadsafe(
+            _post_reaction_role_message(
+                int(guild_id),
+                channel_id,
+                str(payload.get("title") or "").strip()[:256],
+                str(payload.get("description") or "").strip()[:2000],
+                entries,
+                status,
+                build_web_actor_audit_label(actor_email),
+            ),
+            loop,
+        )
+        result = future.result(timeout=45)
+    except Exception as exc:
+        logger.exception("Failed to post reaction role message: %s", exc)
+        return {"ok": False, "error": "Could not post the role menu. Check the channel and the bot's permissions."}
+
+    response = run_web_get_reaction_roles(int(guild_id))
+    response["message"] = (
+        f"Posted a role menu with {result['saved']} mapping(s) in #{result['channel_name']}."
+        if not result["skipped"]
+        else f"Posted with {result['saved']} mapping(s); Discord rejected the emoji for: {', '.join(result['skipped'])}."
+    )
+    return response
 
 
 def run_web_get_discourse_settings(guild_id: int) -> dict:
@@ -5329,6 +5689,7 @@ class ModerationBot(commands.Bot):
 
     async def setup_hook(self) -> None:
         ensure_dnd_schema()
+        _ensure_reaction_roles_schema()
         if WEB_ENABLED and self.web_thread is None:
             self.web_thread = start_web_admin(
                 db_path=ACTION_DB_PATH,
@@ -5366,6 +5727,7 @@ class ModerationBot(commands.Bot):
                 manage_role_access=run_web_manage_role_access_mappings,
                 get_reaction_roles=run_web_get_reaction_roles,
                 manage_reaction_roles=run_web_manage_reaction_roles,
+                create_reaction_role_message=run_web_create_reaction_role_message,
                 get_discourse=run_web_get_discourse_settings,
                 manage_discourse=run_web_manage_discourse_settings,
                 get_translation_settings=run_web_get_translation_settings,
@@ -5423,6 +5785,7 @@ class ModerationBot(commands.Bot):
                         manage_role_access=run_web_manage_role_access_mappings,
                         get_reaction_roles=run_web_get_reaction_roles,
                         manage_reaction_roles=run_web_manage_reaction_roles,
+                        create_reaction_role_message=run_web_create_reaction_role_message,
                         get_discourse=run_web_get_discourse_settings,
                         manage_discourse=run_web_manage_discourse_settings,
                         get_translation_settings=run_web_get_translation_settings,
@@ -5853,6 +6216,60 @@ class ModerationBot(commands.Bot):
                     logger.exception("Failed channel auto-translation in channel %s", message.channel.id)
         await self.process_commands(message)
 
+    async def _handle_reaction_role(self, payload: discord.RawReactionActionEvent, *, added: bool) -> None:
+        """Grant or revoke a role for a mapped reaction.
+
+        Runs on every reaction in a managed guild, so it exits as cheaply as
+        possible when the message has no mapping.
+        """
+        try:
+            emoji_key = reaction_role_emoji_key_from_payload(payload.emoji)
+            if not emoji_key:
+                return
+            mapping = await asyncio.to_thread(
+                find_reaction_role_mapping_by_key,
+                _reaction_roles_connection,
+                _REACTION_ROLES_LOCK,
+                payload.guild_id,
+                payload.message_id,
+                emoji_key,
+            )
+            if not mapping:
+                return
+            guild = self.get_guild(payload.guild_id)
+            if guild is None:
+                return
+            role = guild.get_role(int(mapping["role_id"]))
+            if role is None:
+                logger.warning("Reaction role %s points at a role that no longer exists", mapping["role_id"])
+                return
+            me = guild.me
+            if me is None or not me.guild_permissions.manage_roles or role >= me.top_role:
+                logger.warning(
+                    "Cannot apply reaction role %s: missing Manage Roles or role above the bot's top role",
+                    role.id,
+                )
+                return
+            member = getattr(payload, "member", None)
+            if member is None:
+                member = guild.get_member(payload.user_id) or await guild.fetch_member(payload.user_id)
+            if member is None or member.bot:
+                return
+            # Add and remove can interleave (fast react/unreact); serialise the
+            # mutation so a remove never races a pending add.
+            async with _reaction_role_mutation_lock():
+                if added:
+                    if role not in member.roles:
+                        await member.add_roles(role, reason=REACTION_ROLE_REASON)
+                elif role in member.roles:
+                    await member.remove_roles(role, reason=REACTION_ROLE_REASON)
+        except discord.NotFound:
+            return
+        except discord.Forbidden:
+            logger.warning("Missing permission to apply reaction role on message %s", payload.message_id)
+        except Exception:
+            logger.exception("Failed to apply reaction role on message %s", payload.message_id)
+
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         if not payload.guild_id or not payload.user_id:
             return
@@ -5862,6 +6279,7 @@ class ModerationBot(commands.Bot):
         managed_ids = {guild.id for guild in self.get_managed_guilds()}
         if payload.guild_id not in managed_ids:
             return
+        await self._handle_reaction_role(payload, added=True)
         if not TRANSLATE_API_URL:
             return
         emoji_str = str(payload.emoji.name) if payload.emoji.name else ""
@@ -5906,6 +6324,50 @@ class ModerationBot(commands.Bot):
                 )
         except Exception:
             logger.exception("Failed flag reaction translation for message %s", payload.message_id)
+
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent) -> None:
+        if not payload.guild_id or not payload.user_id:
+            return
+        if self.user and payload.user_id == self.user.id:
+            return
+        managed_ids = {guild.id for guild in self.get_managed_guilds()}
+        if payload.guild_id not in managed_ids:
+            return
+        await self._handle_reaction_role(payload, added=False)
+
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        if not payload.guild_id:
+            return
+        try:
+            removed = await asyncio.to_thread(
+                delete_reaction_role_mappings_for_message,
+                _reaction_roles_connection,
+                _REACTION_ROLES_LOCK,
+                payload.guild_id,
+                payload.message_id,
+            )
+            if removed:
+                logger.info("Removed %s reaction role mapping(s) for deleted message %s", removed, payload.message_id)
+        except Exception:
+            logger.exception("Failed to clean up reaction roles for message %s", payload.message_id)
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        if not payload.guild_id:
+            return
+        removed = 0
+        try:
+            for message_id in payload.message_ids:
+                removed += await asyncio.to_thread(
+                    delete_reaction_role_mappings_for_message,
+                    _reaction_roles_connection,
+                    _REACTION_ROLES_LOCK,
+                    payload.guild_id,
+                    message_id,
+                )
+            if removed:
+                logger.info("Removed %s reaction role mapping(s) from a bulk delete in guild %s", removed, payload.guild_id)
+        except Exception:
+            logger.exception("Failed to clean up reaction roles after a bulk delete in guild %s", payload.guild_id)
 
     async def refresh_spicy_prompt_catalog(self, *, reason: str, actor: str = "system") -> None:
         if not SPICY_PROMPTS_ENABLED or not SPICY_PROMPTS_REPO_URL:

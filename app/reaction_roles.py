@@ -204,6 +204,58 @@ def load_reaction_roles(get_db_connection, db_lock, guild_id: int | None = None)
     return active_by_guild
 
 
+def find_reaction_role_mapping_by_key(
+    get_db_connection,
+    db_lock,
+    guild_id: int,
+    message_id: int,
+    emoji_key: str,
+):
+    """Look up an active mapping by its normalised emoji key.
+
+    Reaction payloads already carry the key (``unicode:👍`` / ``custom:123``),
+    so re-normalising the display text would double-prefix it.
+    """
+    safe_key = str(emoji_key or "").strip()
+    if not safe_key:
+        return None
+    conn = get_db_connection()
+    with db_lock:
+        row = conn.execute(
+            """
+            SELECT guild_id, channel_id, message_id, emoji_key, emoji_text, role_id, status, created_at, updated_at
+            FROM reaction_roles
+            WHERE guild_id = ? AND message_id = ? AND emoji_key = ?
+              AND LOWER(COALESCE(status, 'active')) = 'active'
+            """,
+            (int(guild_id), int(message_id), safe_key),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "guild_id": int(row["guild_id"] or 0),
+        "channel_id": int(row["channel_id"] or 0),
+        "message_id": int(row["message_id"] or 0),
+        "emoji_key": str(row["emoji_key"] or ""),
+        "emoji_text": str(row["emoji_text"] or ""),
+        "role_id": int(row["role_id"] or 0),
+        "status": normalize_reaction_role_status(row["status"]),
+        "created_at": str(row["created_at"] or ""),
+        "updated_at": str(row["updated_at"] or row["created_at"] or ""),
+    }
+
+
+def delete_reaction_role_mappings_for_message(get_db_connection, db_lock, guild_id: int, message_id: int) -> int:
+    conn = get_db_connection()
+    with db_lock:
+        result = conn.execute(
+            "DELETE FROM reaction_roles WHERE guild_id = ? AND message_id = ?",
+            (int(guild_id), int(message_id)),
+        )
+        conn.commit()
+    return int(result.rowcount or 0)
+
+
 def find_reaction_role_mapping(get_db_connection, db_lock, guild_id: int, message_id: int, emoji: str):
     normalized_emoji = normalize_reaction_role_emoji(emoji)
     if normalized_emoji is None:
