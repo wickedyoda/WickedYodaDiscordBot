@@ -1,5 +1,19 @@
 # Changelog
 
+## reaction-roles-2026-12-08
+
+### Added
+- Reaction roles: members self-assign roles by reacting. The bot grants the mapped role on reaction add and revokes it on reaction remove.
+- `/admin/reaction-roles` now manages mappings: post a new role menu (embed, reactions and mappings in one action), attach a role to an existing message, pause/activate and delete mappings.
+- Discord-side validation before a mapping is saved — role must exist, sit below the bot's highest role, not be `@everyone` and not be integration-managed; the message must exist in the chosen channel.
+- Mappings are removed automatically when the source message is deleted.
+- `wiki/Reaction-Roles.md`.
+
+### Fixed
+- The reaction-roles page was a placeholder: both web callbacks returned "not configured" and the bot had no reaction-role handling at all.
+- `ReactionRolesWebCallbacks` passed `guild_id=` to `record_action_safe`, which expects `guild=`; the first save would have raised `TypeError`.
+- A legacy stub route shadowed `/admin/reaction-roles`, so the real page could never render.
+
 ## dnd-debug-logs-2026-07-30
 
 ### Added

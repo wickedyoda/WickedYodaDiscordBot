@@ -2065,6 +2065,7 @@ def create_app(
     manage_role_access: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_reaction_roles: Callable[[int], dict] | None = None,
     manage_reaction_roles: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
+    create_reaction_role_message: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_discourse: Callable[[int], dict] | None = None,
     manage_discourse: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_translation_settings: Callable[[int], dict] | None = None,
@@ -2768,12 +2769,28 @@ def create_app(
 
     def _build_reaction_roles_form_payload(form) -> dict:
         return {
-            "command_id": str(form.get("command_id") or "").strip(),
+            "action": str(form.get("action") or "save").strip().lower(),
+            "channel_id": str(form.get("channel_id") or "").strip(),
             "message_id": str(form.get("message_id") or "").strip(),
-            "emoji_key": str(form.get("emoji_key") or "").strip(),
-            "emoji_text": str(form.get("emoji_text") or "").strip(),
+            "emoji": str(form.get("emoji") or "").strip(),
             "role_id": str(form.get("role_id") or "").strip(),
             "status": str(form.get("status") or "active").strip(),
+            "original_message_id": str(form.get("original_message_id") or "").strip(),
+            "original_emoji": str(form.get("original_emoji") or "").strip(),
+        }
+
+    def _build_reaction_role_menu_payload(form) -> dict:
+        entries = [
+            {"emoji": str(emoji or "").strip(), "role_id": str(role or "").strip()}
+            for emoji, role in zip(form.getlist("entry_emoji"), form.getlist("entry_role"), strict=False)
+            if str(emoji or "").strip() and str(role or "").strip()
+        ]
+        return {
+            "channel_id": str(form.get("channel_id") or "").strip(),
+            "title": str(form.get("title") or "").strip(),
+            "description": str(form.get("description") or "").strip(),
+            "status": str(form.get("status") or "active").strip(),
+            "entries": entries,
         }
 
     def _call_manage_reaction_roles(payload: dict, actor: str, guild_id: int | None) -> dict:
@@ -2783,6 +2800,14 @@ def create_app(
             return manage_reaction_roles(payload, actor, guild_id)
         except TypeError:
             return manage_reaction_roles(payload, actor)
+
+    def _call_create_reaction_role_message(payload: dict, actor: str, guild_id: int | None) -> dict:
+        if guild_id is None or not callable(create_reaction_role_message):
+            return {"ok": False, "error": "Reaction role menu creation is not configured."}
+        try:
+            return create_reaction_role_message(payload, actor, guild_id)
+        except TypeError:
+            return create_reaction_role_message(payload, actor)
 
     def _call_discourse_get(guild_id: int | None) -> dict:
         if guild_id is None or not callable(get_discourse):
@@ -5610,11 +5635,6 @@ def create_app(
     def role_access():
         return _render_page("role_access", "Role Access")
 
-    @app.get("/admin/reaction-roles")
-    @login_required
-    def reaction_roles():
-        return _render_page("reaction_roles", "Reaction Roles")
-
     @app.get("/admin/discourse")
     @login_required
     def discourse():
@@ -5814,7 +5834,21 @@ def create_app(
         if not isinstance(result, dict) or not result.get("ok"):
             flash(str(result.get("error")) if isinstance(result, dict) else "Failed to save reaction roles.", "danger")
         else:
-            flash("Reaction roles updated.", "success")
+            flash(str(result.get("message") or "Reaction roles updated."), "success")
+        return redirect(url_for("reaction_roles_page"))
+
+    @app.post("/admin/reaction-roles/create")
+    @login_required
+    def reaction_roles_create():
+        if not _current_user_can_manage_guild():
+            return _reject_read_only_write("reaction_roles")
+        selected_guild_id, _, _ = _selected_guild_context()
+        payload = _build_reaction_role_menu_payload(request.form)
+        result = _call_create_reaction_role_message(payload, str(session.get("user", "")), selected_guild_id)
+        if not isinstance(result, dict) or not result.get("ok"):
+            flash(str(result.get("error")) if isinstance(result, dict) else "Failed to post the role menu.", "danger")
+        else:
+            flash(str(result.get("message") or "Role menu posted."), "success")
         return redirect(url_for("reaction_roles_page"))
 
     @app.get("/admin/discourse")
@@ -5910,6 +5944,7 @@ def start_web_admin(
     manage_role_access: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_reaction_roles: Callable[[int], dict] | None = None,
     manage_reaction_roles: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
+    create_reaction_role_message: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_discourse: Callable[[int], dict] | None = None,
     manage_discourse: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_translation_settings: Callable[[int], dict] | None = None,
@@ -5955,6 +5990,7 @@ def start_web_admin(
         manage_role_access=manage_role_access,
         get_reaction_roles=get_reaction_roles,
         manage_reaction_roles=manage_reaction_roles,
+        create_reaction_role_message=create_reaction_role_message,
         get_discourse=get_discourse,
         manage_discourse=manage_discourse,
         get_translation_settings=get_translation_settings,

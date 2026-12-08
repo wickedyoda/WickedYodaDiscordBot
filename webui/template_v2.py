@@ -492,7 +492,7 @@ PAGE_TEMPLATE = """\
       { name: "Uptime Kuma", url: "{{ url_for('uptime_kuma_page') }}", icon: "bi-bar-chart" },
       { name: "Auto-Translation", url: "{{ url_for('translation_page') }}", icon: "bi-translate" },
       { name: "Honeypot", url: "{{ url_for('honeypot') }}", icon: "bi-bug" },
-      { name: "Reaction Roles", url: "{{ url_for('reaction_roles') }}", icon: "bi-emoji-smile" },
+      { name: "Reaction Roles", url: "{{ url_for('reaction_roles_page') }}", icon: "bi-emoji-smile" },
       { name: "Tag Responses", url: "{{ url_for('tag_responses') }}", icon: "bi-tags" },
       { name: "Member Activity", url: "{{ url_for('member_activity_page') }}", icon: "bi-people" },
       { name: "Random User", url: "{{ url_for('random_user_page') }}", icon: "bi-shuffle" },
