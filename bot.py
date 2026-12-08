@@ -55,6 +55,7 @@ from app.moderation_ext import (
 )
 from app.reaction_role_web_callbacks import ReactionRolesWebCallbacks
 from app.reaction_roles import (
+    MenuEmojiError,
     delete_reaction_role_mapping,
     delete_reaction_role_mappings_for_message,
     find_reaction_role_mapping_by_key,
@@ -62,7 +63,9 @@ from app.reaction_roles import (
     normalize_reaction_role_emoji,
     normalize_reaction_role_message_id,
     reaction_role_emoji_key_from_payload,
+    resolve_menu_emoji,
     save_reaction_role_mapping,
+    server_emoji_catalog,
     set_reaction_role_mapping_status,
 )
 from app.reaction_roles_schema import ensure_reaction_roles_schema_locked
@@ -5422,11 +5425,20 @@ def run_web_get_reaction_roles(guild_id: int) -> dict:
     payload["mappings"] = mappings
     payload["channels"] = channels
     payload["roles"] = _reaction_role_assignable_roles(int(guild_id))
+    payload["emojis"] = server_emoji_catalog(guild.emojis) if guild is not None else []
     payload["guild"] = {"id": guild.id, "name": guild.name} if guild is not None else None
     return payload
 
 
 def run_web_manage_reaction_roles(payload: dict, actor_email: str, guild_id: int) -> dict:
+    if isinstance(payload, dict) and str(payload.get("emoji") or "").strip():
+        guild = bot.get_guild(int(guild_id))
+        if guild is not None:
+            try:
+                payload = dict(payload)
+                payload["emoji"] = resolve_menu_emoji(payload.get("emoji"), server_emoji_catalog(guild.emojis))
+            except MenuEmojiError as exc:
+                return {"ok": False, "error": str(exc)}
     try:
         result = _reaction_role_web().run_web_manage_reaction_roles(payload, actor_email, int(guild_id))
     except Exception:
@@ -5469,8 +5481,9 @@ async def _post_reaction_role_message(
     for entry in entries:
         try:
             await message.add_reaction(entry["emoji_text"])
-        except (discord.HTTPException, TypeError):
-            skipped.append(entry["role_name"])
+        except (discord.HTTPException, TypeError) as exc:
+            logger.warning("Reaction %r rejected by Discord: %s", entry["emoji_text"], exc)
+            skipped.append(f"{entry['role_name']} ({entry['emoji_text']})")
             continue
         await asyncio.to_thread(
             save_reaction_role_mapping,
@@ -5485,6 +5498,26 @@ async def _post_reaction_role_message(
             emoji_text=entry["emoji_text"],
         )
         saved += 1
+
+    if skipped:
+        # Never leave a half-built menu behind: the embed promises roles the
+        # reactions cannot deliver.
+        link = f"https://discord.com/channels/{int(guild_id)}/{int(channel_id)}/{int(message.id)}"
+        cleanup_note = " The message was removed."
+        try:
+            await message.delete()
+        except discord.HTTPException:
+            logger.warning("Could not delete the rejected reaction role menu %s", message.id)
+            cleanup_note = f" The message could not be removed — delete it manually: {link}"
+        record_action_safe(
+            action="reaction_role_message",
+            status="failed",
+            moderator=actor_label,
+            target=str(message.id),
+            reason=truncate_log_text(f"rejected: {', '.join(skipped)};{cleanup_note}"),
+            guild=str(int(guild_id)),
+        )
+        raise RuntimeError("Discord rejected these reactions: " + ", ".join(skipped) + "." + cleanup_note)
 
     record_action_safe(
         action="reaction_role_message",
@@ -5508,35 +5541,50 @@ def run_web_create_reaction_role_message(payload: dict, actor_email: str, guild_
     if not isinstance(raw_entries, list) or not raw_entries:
         return {"ok": False, "error": "Add at least one emoji and role pair."}
 
+    guild = bot.get_guild(int(guild_id))
+    if guild is None:
+        return {"ok": False, "error": "That server is not available to the bot."}
+    catalog = server_emoji_catalog(guild.emojis)
+    role_names = {int(role.id): role.name for role in guild.roles}
+
     entries: list[dict] = []
     seen_keys: set[str] = set()
+    problems: list[str] = []
     for raw in raw_entries:
         if not isinstance(raw, dict):
-            continue
-        emoji = normalize_reaction_role_emoji(raw.get("emoji"))
-        if emoji is None:
             continue
         try:
             role_id = int(str(raw.get("role_id") or "0").strip())
         except (TypeError, ValueError):
             return {"ok": False, "error": "Every row needs a role."}
+        label = role_names.get(role_id, str(role_id))
+        try:
+            emoji_text = resolve_menu_emoji(raw.get("emoji"), catalog)
+        except MenuEmojiError as exc:
+            problems.append(f"{label}: {exc}")
+            continue
+        emoji = normalize_reaction_role_emoji(emoji_text)
+        if emoji is None:
+            problems.append(f"{label}: no emoji given")
+            continue
         validation = _validate_reaction_role_role_for_guild(int(guild_id), role_id)
         if not validation.get("ok"):
             return {"ok": False, "error": str(validation.get("error") or "That role cannot be assigned.")}
         if emoji["emoji_key"] in seen_keys:
-            return {"ok": False, "error": f"The emoji {emoji['emoji_text']} is used twice."}
+            problems.append(f"{label}: emoji {emoji['emoji_text']} is used twice")
+            continue
         seen_keys.add(emoji["emoji_key"])
-        guild = bot.get_guild(int(guild_id))
-        role = guild.get_role(role_id) if guild is not None else None
         entries.append(
             {
                 "emoji_text": emoji["emoji_text"],
                 "emoji_key": emoji["emoji_key"],
                 "role_id": role_id,
-                "role_name": role.name if role is not None else str(role_id),
+                "role_name": label,
             }
         )
 
+    if problems:
+        return {"ok": False, "error": "Fix these rows first — " + "; ".join(problems[:8])}
     if not entries:
         return {"ok": False, "error": "Add at least one emoji and role pair."}
     if len(entries) > 20:
@@ -5565,7 +5613,11 @@ def run_web_create_reaction_role_message(payload: dict, actor_email: str, guild_
         result = future.result(timeout=45)
     except Exception as exc:
         logger.exception("Failed to post reaction role message: %s", exc)
-        return {"ok": False, "error": "Could not post the role menu. Check the channel and the bot's permissions."}
+        detail = str(exc) if isinstance(exc, RuntimeError) else ""
+        return {
+            "ok": False,
+            "error": detail or "Could not post the role menu. Check the channel and the bot's permissions.",
+        }
 
     response = run_web_get_reaction_roles(int(guild_id))
     response["message"] = (
