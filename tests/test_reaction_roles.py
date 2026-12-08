@@ -7,12 +7,14 @@ import pytest
 
 from app.reaction_role_web_callbacks import ReactionRolesWebCallbacks
 from app.reaction_roles import (
+    MenuEmojiError,
     delete_reaction_role_mapping,
     delete_reaction_role_mappings_for_message,
     find_reaction_role_mapping_by_key,
     list_reaction_role_mappings,
     normalize_reaction_role_emoji,
     reaction_role_emoji_key_from_payload,
+    resolve_menu_emoji,
     save_reaction_role_mapping,
     set_reaction_role_mapping_status,
 )
@@ -460,3 +462,64 @@ def test_v2_home_page_renders_with_renamed_endpoint(tmp_path: Path, monkeypatch)
     home = client.get("/admin/home")
     assert home.status_code == 200
     assert b"Reaction Roles" in home.data
+
+
+# --- emoji resolution ------------------------------------------------------
+
+CATALOG = [
+    {"name": "wicked_yoda", "id": 111, "animated": False, "text": "<:wicked_yoda:111>"},
+    {"name": "REDDIT", "id": 222, "animated": False, "text": "<:REDDIT:222>"},
+    {"name": "PalSphere", "id": 333, "animated": True, "text": "<a:PalSphere:333>"},
+]
+
+
+def test_shortcode_resolves_to_server_emoji_case_insensitively() -> None:
+    assert resolve_menu_emoji(":wicked_yoda:", CATALOG) == "<:wicked_yoda:111>"
+    assert resolve_menu_emoji(":reddit:", CATALOG) == "<:REDDIT:222>"
+    assert resolve_menu_emoji("  :PalSphere:  ", CATALOG) == "<a:PalSphere:333>"
+
+
+def test_unknown_shortcode_is_rejected_with_the_name() -> None:
+    with pytest.raises(MenuEmojiError) as excinfo:
+        resolve_menu_emoji(":not_in_this_server:", CATALOG)
+    assert "not_in_this_server" in str(excinfo.value)
+
+
+def test_angle_bracket_and_bare_id_forms_are_accepted() -> None:
+    assert resolve_menu_emoji("<:wicked_yoda:111>", CATALOG) == "<:wicked_yoda:111>"
+    assert resolve_menu_emoji("REDDIT:222", CATALOG) == "<:REDDIT:222>"
+
+
+def test_foreign_emoji_id_is_rejected() -> None:
+    with pytest.raises(MenuEmojiError):
+        resolve_menu_emoji("<:stolen:999>", CATALOG)
+
+
+def test_unicode_emoji_is_trimmed_and_junk_is_rejected() -> None:
+    assert resolve_menu_emoji(" 😎 ", CATALOG) == "😎"
+    for junk in ("", "   ", "Verified Adult", "<:broken>"):
+        with pytest.raises(MenuEmojiError):
+            resolve_menu_emoji(junk, CATALOG)
+
+
+def test_page_offers_the_server_emoji_picker(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("WEB_ADMIN_DEFAULT_USERNAME", "admin@example.com")
+    monkeypatch.setenv("WEB_ADMIN_DEFAULT_PASSWORD", "TestPass123!")
+    app = create_app(
+        str(tmp_path / "actions.db"),
+        _bot_snapshot,
+        get_reaction_roles=lambda gid: {
+            "ok": True,
+            "mappings": [],
+            "channels": [{"id": 100, "name": "#roles", "type": "text"}],
+            "roles": [{"id": 300, "name": "Gamer"}],
+            "emojis": [{"name": "wicked_yoda", "id": 111, "animated": False, "text": "<:wicked_yoda:111>"}],
+        },
+    )
+    client = app.test_client()
+    _login(client)
+
+    page = client.get("/admin/reaction-roles")
+    assert page.status_code == 200
+    assert b'id="server-emojis"' in page.data
+    assert b'label=":wicked_yoda:"' in page.data

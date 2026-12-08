@@ -8,6 +8,68 @@ _CUSTOM_EMOJI_RE = re.compile(r"^<a?:([A-Za-z0-9_]{2,32}):(\d+)>$")
 _CUSTOM_EMOJI_SHORT_RE = re.compile(r"^([A-Za-z0-9_]{2,32}):(\d+)$")
 
 
+_SHORTCODE_RE = re.compile(r"^:([A-Za-z0-9_~]{2,32}):$")
+
+
+class MenuEmojiError(ValueError):
+    """An emoji a user typed cannot be used as a reaction."""
+
+
+def server_emoji_catalog(emojis) -> list[dict]:
+    """Server emoji as name/id/text, newest first, for the composer's picker."""
+    catalog = []
+    for emoji in emojis or []:
+        try:
+            catalog.append(
+                {
+                    "name": str(emoji.name),
+                    "id": int(emoji.id),
+                    "animated": bool(getattr(emoji, "animated", False)),
+                    "text": str(emoji),
+                }
+            )
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return sorted(catalog, key=lambda item: item["name"].lower())
+
+
+def resolve_menu_emoji(raw, catalog: list[dict]) -> str:
+    """Turn whatever was typed into a string Discord accepts as a reaction.
+
+    Accepts a single unicode emoji, ``<:name:id>``, ``name:id``, or the
+    ``:name:`` shortcode people copy from emoji lists — the last of which is
+    not an emoji at all as far as Discord is concerned.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        raise MenuEmojiError("no emoji given")
+
+    by_name = {item["name"].lower(): item["text"] for item in catalog}
+    by_id = {str(item["id"]): item["text"] for item in catalog}
+
+    shortcode = _SHORTCODE_RE.fullmatch(text)
+    if shortcode:
+        name = shortcode.group(1)
+        resolved = by_name.get(name.lower())
+        if resolved is None:
+            raise MenuEmojiError(f":{name}: is not an emoji in this server — pick one from the list")
+        return resolved
+
+    custom = _CUSTOM_EMOJI_RE.fullmatch(text) or _CUSTOM_EMOJI_SHORT_RE.fullmatch(text)
+    if custom:
+        emoji_id = custom.group(2)
+        resolved = by_id.get(emoji_id)
+        if resolved is None:
+            raise MenuEmojiError(f"{text} is not an emoji in this server")
+        return resolved
+
+    if text.startswith("<") or text.endswith(">"):
+        raise MenuEmojiError(f"{text} is not a valid emoji")
+    if any(char.isspace() for char in text) or len(text) > 8:
+        raise MenuEmojiError(f"{text!r} is not a single emoji")
+    return text
+
+
 def normalize_reaction_role_status(value: str | None, default: str = "active"):
     normalized = str(value or "").strip().lower()
     if normalized in REACTION_ROLE_STATUSES:

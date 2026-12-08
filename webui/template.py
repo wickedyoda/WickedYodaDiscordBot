@@ -2971,11 +2971,14 @@ PAGE_TEMPLATE = """
             </div>
           </div>
 
+          <datalist id="server-emojis">
+            {% for e in (reaction_roles.emojis or []) %}<option value="{{ e.text }}" label=":{{ e.name }}:">{{ e.name }}</option>{% endfor %}
+          </datalist>
           <div id="menu-entries" class="vstack gap-2 mb-2">
             {% for i in range(0, 4) %}
             <div class="row g-2 align-items-center menu-entry">
               <div class="col-4 col-md-3">
-                <input class="form-control form-control-sm" name="entry_emoji" placeholder="👍 or &lt;:name:id&gt;" aria-label="Emoji" {% if not can_manage_guild %}disabled{% endif %}>
+                <input class="form-control form-control-sm" name="entry_emoji" list="server-emojis" placeholder="😎 or :name:" aria-label="Emoji" {% if not can_manage_guild %}disabled{% endif %}>
               </div>
               <div class="col-8 col-md-6">
                 <select class="form-select form-select-sm" name="entry_role" aria-label="Role" {% if not can_manage_guild %}disabled{% endif %}>
@@ -2990,7 +2993,7 @@ PAGE_TEMPLATE = """
 
           <div class="d-flex align-items-center gap-2">
             <button type="submit" class="btn btn-primary btn-sm" {% if not can_manage_guild %}disabled{% endif %}>Post role menu</button>
-            <span class="small text-secondary">Max 20 reactions per menu. Emoji must be unique.</span>
+            <span class="small text-secondary">Max 20 reactions per menu. Emoji must be unique. Custom emoji must belong to this server — pick one from the list or type <code>:name:</code>.</span>
           </div>
         </form>
       </div>
@@ -3062,7 +3065,7 @@ PAGE_TEMPLATE = """
             </div>
             <div class="col-6 col-md-2">
               <label class="form-label small fw-semibold" for="map_emoji">Emoji</label>
-              <input class="form-control form-control-sm" id="map_emoji" name="emoji" required placeholder="👍" {% if not can_manage_guild %}disabled{% endif %}>
+              <input class="form-control form-control-sm" id="map_emoji" name="emoji" list="server-emojis" required placeholder="😎 or :name:" {% if not can_manage_guild %}disabled{% endif %}>
             </div>
             <div class="col-6 col-md-3">
               <label class="form-label small fw-semibold" for="map_role">Role</label>
