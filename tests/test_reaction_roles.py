@@ -413,3 +413,50 @@ def test_handler_grants_on_add_and_revokes_on_remove(tmp_path: Path, monkeypatch
 
     asyncio.run(bot_module.ModerationBot._handle_reaction_role(stub, payload, added=False))
     assert member.roles == []
+
+
+def test_schema_initialisation_leaves_a_usable_connection(tmp_path: Path, monkeypatch) -> None:
+    """Regression: startup used to close the cached handle, breaking every later lookup."""
+    import bot as bot_module
+
+    monkeypatch.setattr(bot_module, "ACTION_DB_PATH", str(tmp_path / "boot.db"))
+    monkeypatch.setattr(bot_module, "_REACTION_ROLES_CONN", None)
+
+    bot_module._ensure_reaction_roles_schema()
+    conn = bot_module._reaction_roles_connection()
+    assert conn.execute("SELECT COUNT(*) FROM reaction_roles").fetchone()[0] == 0
+
+
+def test_bulk_delete_handler_clears_only_deleted_messages(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    import bot as bot_module
+
+    conn = sqlite3.connect(tmp_path / "bulk.db", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    ensure_reaction_roles_schema_locked(conn)
+    conn.commit()
+    save_reaction_role_mapping(lambda: conn, threading.Lock(), 42, channel_id=100, message_id=200, emoji="👍", role_id=300)
+    save_reaction_role_mapping(lambda: conn, threading.Lock(), 42, channel_id=100, message_id=201, emoji="👍", role_id=300)
+
+    monkeypatch.setattr(bot_module, "_REACTION_ROLES_CONN", conn)
+    payload = SimpleNamespace(guild_id=42, message_ids={200})
+    asyncio.run(bot_module.ModerationBot.on_raw_bulk_message_delete(None, payload))
+
+    remaining = list_reaction_role_mappings(lambda: conn, threading.Lock(), 42)
+    assert [m["message_id"] for m in remaining] == [201]
+
+
+def test_v2_home_page_renders_with_renamed_endpoint(tmp_path: Path, monkeypatch) -> None:
+    """Regression: the v2 tile list still pointed at the removed `reaction_roles` endpoint."""
+    monkeypatch.setenv("WEB_ADMIN_DEFAULT_USERNAME", "admin@example.com")
+    monkeypatch.setenv("WEB_ADMIN_DEFAULT_PASSWORD", "TestPass123!")
+    monkeypatch.setenv("WEB_GUI_VARIANT", "v2")
+    app = create_app(str(tmp_path / "actions.db"), _bot_snapshot)
+    client = app.test_client()
+    _login(client)
+
+    home = client.get("/admin/home")
+    assert home.status_code == 200
+    assert b"Reaction Roles" in home.data

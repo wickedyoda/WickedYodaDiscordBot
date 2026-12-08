@@ -5231,6 +5231,20 @@ def run_web_manage_role_access_mappings(payload: dict, actor_email: str, guild_i
 
 _REACTION_ROLES_LOCK = threading.Lock()
 _REACTION_ROLES_CONN: sqlite3.Connection | None = None
+_REACTION_ROLE_MUTATION_LOCK: asyncio.Lock | None = None
+_REACTION_ROLE_MUTATION_LOOP = None
+
+
+def _reaction_role_mutation_lock() -> asyncio.Lock:
+    """A lock per running loop, so a reconnect or a test loop cannot inherit a stale one."""
+    global _REACTION_ROLE_MUTATION_LOCK, _REACTION_ROLE_MUTATION_LOOP
+    loop = asyncio.get_running_loop()
+    if _REACTION_ROLE_MUTATION_LOCK is None or _REACTION_ROLE_MUTATION_LOOP is not loop:
+        _REACTION_ROLE_MUTATION_LOCK = asyncio.Lock()
+        _REACTION_ROLE_MUTATION_LOOP = loop
+    return _REACTION_ROLE_MUTATION_LOCK
+
+
 _REACTION_ROLE_WEB: ReactionRolesWebCallbacks | None = None
 REACTION_ROLE_REASON = "Reaction role"
 
@@ -5250,7 +5264,10 @@ def _reaction_roles_connection() -> sqlite3.Connection:
 
 
 def _ensure_reaction_roles_schema() -> None:
-    conn = _reaction_roles_connection()
+    # Deliberately not the cached connection: closing that here would leave
+    # every later lookup holding a closed handle.
+    conn = sqlite3.connect(ACTION_DB_PATH, timeout=10, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
     try:
         with _REACTION_ROLES_LOCK:
             ensure_reaction_roles_schema_locked(conn)
@@ -5452,7 +5469,7 @@ async def _post_reaction_role_message(
     for entry in entries:
         try:
             await message.add_reaction(entry["emoji_text"])
-        except (discord.HTTPException, discord.InvalidArgument):
+        except (discord.HTTPException, TypeError):
             skipped.append(entry["role_name"])
             continue
         await asyncio.to_thread(
@@ -6233,14 +6250,19 @@ class ModerationBot(commands.Bot):
                     role.id,
                 )
                 return
-            member = guild.get_member(payload.user_id) or await guild.fetch_member(payload.user_id)
+            member = getattr(payload, "member", None)
+            if member is None:
+                member = guild.get_member(payload.user_id) or await guild.fetch_member(payload.user_id)
             if member is None or member.bot:
                 return
-            if added:
-                if role not in member.roles:
-                    await member.add_roles(role, reason=REACTION_ROLE_REASON)
-            elif role in member.roles:
-                await member.remove_roles(role, reason=REACTION_ROLE_REASON)
+            # Add and remove can interleave (fast react/unreact); serialise the
+            # mutation so a remove never races a pending add.
+            async with _reaction_role_mutation_lock():
+                if added:
+                    if role not in member.roles:
+                        await member.add_roles(role, reason=REACTION_ROLE_REASON)
+                elif role in member.roles:
+                    await member.remove_roles(role, reason=REACTION_ROLE_REASON)
         except discord.NotFound:
             return
         except discord.Forbidden:
@@ -6328,6 +6350,24 @@ class ModerationBot(commands.Bot):
                 logger.info("Removed %s reaction role mapping(s) for deleted message %s", removed, payload.message_id)
         except Exception:
             logger.exception("Failed to clean up reaction roles for message %s", payload.message_id)
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        if not payload.guild_id:
+            return
+        removed = 0
+        try:
+            for message_id in payload.message_ids:
+                removed += await asyncio.to_thread(
+                    delete_reaction_role_mappings_for_message,
+                    _reaction_roles_connection,
+                    _REACTION_ROLES_LOCK,
+                    payload.guild_id,
+                    message_id,
+                )
+            if removed:
+                logger.info("Removed %s reaction role mapping(s) from a bulk delete in guild %s", removed, payload.guild_id)
+        except Exception:
+            logger.exception("Failed to clean up reaction roles after a bulk delete in guild %s", payload.guild_id)
 
     async def refresh_spicy_prompt_catalog(self, *, reason: str, actor: str = "system") -> None:
         if not SPICY_PROMPTS_ENABLED or not SPICY_PROMPTS_REPO_URL:

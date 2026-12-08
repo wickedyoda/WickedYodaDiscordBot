@@ -397,7 +397,7 @@ PAGE_TEMPLATE = """\
             ("uptime_kuma_page", "Uptime Kuma", "bi-bar-chart", "Manage Kuma monitors", "muted"),
             ("translation_page", "Auto-Translation", "bi-translate", "Flag reactions, live channels", "muted"),
             ("honeypot", "Honeypot", "bi-bug", "Trap channels & join guard", "warn"),
-            ("reaction_roles", "Reaction Roles", "bi-emoji-smile", "Reaction-to-role mapping", "muted"),
+            ("reaction_roles_page", "Reaction Roles", "bi-emoji-smile", "Reaction-to-role mapping", "muted"),
           ]),
           ("Community & Data", "bi-people", "Community & Data", [
             ("tag_responses", "Tag Responses", "bi-tags", "Tag → response mapping", "muted"),

@@ -5827,7 +5827,7 @@ def create_app(
     @login_required
     def reaction_roles_save():
         if not _current_user_can_manage_guild():
-            return _reject_read_only_write("reaction_roles")
+            return _reject_read_only_write("reaction_roles_page")
         selected_guild_id, _, _ = _selected_guild_context()
         payload = _build_reaction_roles_form_payload(request.form)
         result = _call_manage_reaction_roles(payload, str(session.get("user", "")), selected_guild_id)
@@ -5841,7 +5841,7 @@ def create_app(
     @login_required
     def reaction_roles_create():
         if not _current_user_can_manage_guild():
-            return _reject_read_only_write("reaction_roles")
+            return _reject_read_only_write("reaction_roles_page")
         selected_guild_id, _, _ = _selected_guild_context()
         payload = _build_reaction_role_menu_payload(request.form)
         result = _call_create_reaction_role_message(payload, str(session.get("user", "")), selected_guild_id)
