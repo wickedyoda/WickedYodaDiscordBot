@@ -155,15 +155,15 @@ _alias("acre", "acre", "acres")
 _ALIAS_PATTERN = "|".join(re.escape(alias) for alias in sorted(_ALIASES, key=len, reverse=True))
 _NUMBER = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+,\d+|-?\d+(?:\.\d+)?"
 _MEASUREMENT_RE = re.compile(
-    rf"(?<![\w.])(?P<value>{_NUMBER})\s*(?P<unit>{_ALIAS_PATTERN})(?![\w])",
+    rf"(?<![\w./-])(?P<value>{_NUMBER})\s*(?P<unit>{_ALIAS_PATTERN})(?![\w])",
     re.IGNORECASE,
 )
 
 # 5'11" and 6 ft 2 in, which no single-unit pattern can express.
 _FEET_INCHES_RE = re.compile(
-    r"(?<![\w.])(?P<feet>\d+)'\s*(?:(?P<inches>\d{1,2})(?:\"|''))?(?![\w])",
+    r"(?<![\w./-])(?P<feet>\d+)'\s*(?:(?P<inches>\d{1,2})(?:\"|''))?(?![\w])",
 )
-_HEIGHT_CM_RE = re.compile(r"(?<![\w.])(?P<cm>\d{2,3})(?:\.\d+)?\s*cm(?![\w])", re.IGNORECASE)
+_HEIGHT_CM_RE = re.compile(r"(?<![\w./-])(?P<cm>\d{2,3}(?:\.\d+)?)\s*cm(?![\w])", re.IGNORECASE)
 
 
 def _as_number(raw: str) -> float:
@@ -184,9 +184,27 @@ def _fmt(value: float, *, temperature: bool = False) -> str:
     else:
         digits = 2
     text = f"{value:.{digits}f}"
+    if value != 0 and float(text) == 0.0:
+        text = f"{value:.3g}"  # 100 mg → 0.0035 oz, not "0 oz"
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in {"-0", ""} else text
+
+
+def _source_number(value: float) -> str:
+    """Render as the member wrote it: 180 stays 180, 151.9 stays 151.9."""
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def _feet_inches(cm: float) -> tuple[int, float]:
+    total_inches = cm / 2.54
+    feet = int(total_inches // 12)
+    inches = total_inches - feet * 12
+    nearest = round(inches)
+    inches = float(nearest) if abs(inches - nearest) <= 0.15 else round(inches, 1)
+    if inches >= 12:
+        feet, inches = feet + 1, 0.0
+    return feet, inches
 
 
 def _with_label(number: str, unit_key: str) -> str:
@@ -211,17 +229,15 @@ def convert_value(value: float, source: str, target: str) -> float:
             "f": (value - 32.0) * 5.0 / 9.0,
             "k": value - 273.15,
         }[source]
-        result = {
+        if celsius < -273.15:
+            raise ValueError("below absolute zero")
+        return {
             "c": celsius,
             "f": celsius * 9.0 / 5.0 + 32.0,
             "k": celsius + 273.15,
         }[target]
-    else:
-        result = value * source_unit.factor / target_unit.factor
 
-    if source_unit.dimension == "temperature" and result < -273.15:
-        raise ValueError("below absolute zero")
-    return result
+    return value * source_unit.factor / target_unit.factor
 
 
 def convert_text(text: str, *, max_items: int = MAX_NOTE_ITEMS) -> list[dict]:
@@ -243,11 +259,11 @@ def convert_text(text: str, *, max_items: int = MAX_NOTE_ITEMS) -> list[dict]:
         inches = int(match.group("inches") or 0)
         if feet > 8 or inches > 11:
             continue
-        cm = round((feet * 12 + inches) * 2.54)
+        cm = (feet * 12 + inches) * 2.54
         found.append(
             {
                 "raw": match.group(0).strip(),
-                "text": f"{feet}'{inches}\" ≈ {cm} cm",
+                "text": f"{feet}'{inches}\" ≈ {_fmt(cm)} cm",
                 "value": float(feet * 12 + inches),
                 "source": "ft",
                 "target": "cm",
@@ -258,18 +274,14 @@ def convert_text(text: str, *, max_items: int = MAX_NOTE_ITEMS) -> list[dict]:
     for match in _HEIGHT_CM_RE.finditer(text):
         if overlaps(match.start(), match.end()):
             continue
-        cm = int(match.group("cm"))
+        cm = float(match.group("cm"))
         if not 100 <= cm <= 250:
             continue
-        total_inches = cm / 2.54
-        feet = int(total_inches // 12)
-        inches = round(total_inches - feet * 12)
-        if inches == 12:
-            feet, inches = feet + 1, 0
+        feet, inches = _feet_inches(cm)
         found.append(
             {
                 "raw": match.group(0).strip(),
-                "text": f"{cm} cm ≈ {feet}'{inches}\"",
+                "text": f"{_source_number(cm)} cm ≈ {feet}'{_fmt(inches)}\"",
                 "value": float(cm),
                 "source": "cm",
                 "target": "ft",
@@ -297,6 +309,8 @@ def convert_text(text: str, *, max_items: int = MAX_NOTE_ITEMS) -> list[dict]:
         except (ValueError, KeyError):
             continue
         temperature = UNITS[unit_key].dimension == "temperature"
+        if not temperature and value <= 0:
+            continue  # no negative distances, weights or volumes
         if temperature and not -90.0 <= convert_value(result, target_key, "c") <= 800.0:
             continue
         found.append(
@@ -332,25 +346,45 @@ def conversion_note(text: str, *, max_items: int = MAX_NOTE_ITEMS) -> str:
     return "📐 " + " · ".join(item["text"] for item in items)
 
 
+_EXPLICIT_RE = re.compile(
+    rf"^(?P<value>{_NUMBER})\s*(?P<src>{_ALIAS_PATTERN})\s*(?:to|into|->|→|=|in)\s*(?P<dst>{_ALIAS_PATTERN})$",
+    re.IGNORECASE,
+)
+_REQUESTED_RE = re.compile(
+    rf"(?:to|into|->|→|=|\bin)\s+(?P<unit>{_ALIAS_PATTERN})\s*$",
+    re.IGNORECASE,
+)
+
+
+def _requested_unit(text: str) -> str | None:
+    match = _REQUESTED_RE.search(text)
+    return _ALIASES.get(match.group("unit").lower()) if match else None
+
+
+def _height_result(feet: int, inches: int, target: str | None) -> str | None:
+    total_inches = feet * 12 + inches
+    if target is None:
+        return f"{feet}'{inches}\" ≈ {_fmt(total_inches * 2.54)} cm"
+    unit = UNITS.get(target)
+    if unit is None or unit.dimension != "length":
+        return None
+    if target == "ft":
+        return f"{feet}'{inches}\" = {feet}'{inches}\""
+    value = total_inches * 0.0254 / unit.factor
+    return f"{feet}'{inches}\" = {_with_label(_fmt(value), target)}"
+
+
 def convert_query(query: str) -> str | None:
     """Handle '/convert 72 F to C' style input. Returns a display string or None."""
     text = (query or "").strip()
     if not text:
         return None
 
-    if _FEET_INCHES_RE.search(text) or re.search(r"\bcm\b", text, re.IGNORECASE):
-        heights = convert_text(text, max_items=1)
-        if heights:
-            return heights[0]["text"]
-
-    explicit = re.match(
-        r"^(?P<value>-?\d+(?:[.,]\d+)?)\s*(?P<src>[^\s]+)\s*(?:to|in|into|->|→|=)\s*(?P<dst>[^\s]+)$",
-        text,
-        re.IGNORECASE,
-    )
+    # Explicit conversions first: an explicit target outranks every default.
+    explicit = _EXPLICIT_RE.match(text)
     if explicit:
-        source = _ALIASES.get(explicit.group("src").lower().rstrip("."))
-        target = _ALIASES.get(explicit.group("dst").lower().rstrip("."))
+        source = _ALIASES.get(explicit.group("src").lower())
+        target = _ALIASES.get(explicit.group("dst").lower())
         if source is None or target is None or source == target:
             return None
         try:
@@ -360,13 +394,19 @@ def convert_query(query: str) -> str | None:
             return None
         temperature = UNITS[source].dimension == "temperature"
         if source == "cm" and target == "ft" and 100 <= value <= 250:
-            total_inches = value / 2.54
-            feet = int(total_inches // 12)
-            inches = round(total_inches - feet * 12)
-            return f"{_fmt(value)} cm = {feet}'{inches}\""
+            feet, inches = _feet_inches(value)
+            return f"{_fmt(value)} cm = {feet}'{_fmt(inches)}\""
         return f"{_with_label(_fmt(value, temperature=temperature), source)} = {_with_label(_fmt(result, temperature=temperature), target)}"
 
-    heights = convert_text(text, max_items=1)
-    if heights:
-        return heights[0]["text"]
-    return None
+    # Heights, which no <number><unit> pattern can express.
+    height = _FEET_INCHES_RE.search(text)
+    if height:
+        feet = int(height.group("feet"))
+        inches = int(height.group("inches") or 0)
+        if feet <= 8 and inches <= 11:
+            return _height_result(feet, inches, _requested_unit(text))
+        return None
+
+    # Otherwise treat the query as a sentence and convert what is in it.
+    found = convert_text(text, max_items=1)
+    return found[0]["text"] if found else None

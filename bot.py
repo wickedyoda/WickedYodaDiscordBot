@@ -1252,6 +1252,16 @@ def translate_text(text: str, target_language: str) -> str:
     raise RuntimeError("Translation API did not return translated text.")
 
 
+def compose_translation_reply(header: str, translated: str, note: str, *, limit: int = 1990) -> str:
+    """Header, body and conversion note inside Discord's 2000-character limit."""
+    suffix = f"\n{note}" if note else ""
+    room = limit - len(header) - 1 - len(suffix)
+    body = translated or ""
+    if len(body) > room:
+        body = body[: max(0, room - 3)].rstrip() + "..."
+    return f"{header}\n{body}{suffix}"
+
+
 def call_ollama(prompt: str) -> str:
     if not OLLAMA_BASE_URL:
         raise RuntimeError("OLLAMA_BASE_URL is not configured.")
@@ -5432,7 +5442,7 @@ def run_web_get_reaction_roles(guild_id: int) -> dict:
 
 
 def run_web_manage_reaction_roles(payload: dict, actor_email: str, guild_id: int) -> dict:
-    if isinstance(payload, dict) and str(payload.get("emoji") or "").strip():
+    if isinstance(payload, dict) and str(payload.get("emoji") or "").strip() and str(payload.get("action") or "").strip().lower() == "save":
         guild = bot.get_guild(int(guild_id))
         if guild is not None:
             try:
@@ -6259,12 +6269,9 @@ class ModerationBot(commands.Bot):
                             # Only reply if translation differs from original
                             if translated and translated.strip().lower() != content.lower():
                                 lang_label = TRANSLATE_LANGUAGE_BY_CODE.get(target_lang, target_lang)
-                                if len(translated) > 1900:
-                                    translated = translated[:1897] + "..."
-                                note = conversion_note(content)
-                                body = f"🌐 **Auto-Translation ({lang_label}):**\n{translated}"
-                                if note:
-                                    body = f"{body}\n{note}"
+                                body = compose_translation_reply(
+                                    f"🌐 **Auto-Translation ({lang_label}):**", translated, conversion_note(content)
+                                )
                                 await message.reply(body, mention_author=False)
                 except Exception:
                     logger.exception("Failed channel auto-translation in channel %s", message.channel.id)
@@ -6360,23 +6367,27 @@ class ModerationBot(commands.Bot):
             if not translated:
                 return
             lang_label = TRANSLATE_LANGUAGE_BY_CODE.get(target_lang, target_lang)
-            if len(translated) > 1900:
-                translated = translated[:1897] + "..."
+            note = conversion_note(message.content)
             mode = t_settings.get("flag_translation_mode", "reply")
             if mode == "ephemeral":
                 # DM user if mode is private/ephemeral
                 user = guild.get_member(payload.user_id) or await self.fetch_user(payload.user_id)
                 if user:
                     try:
-                        await user.send(f"🌐 **Translation to {lang_label}** for message in {channel.mention}:\n{translated}")
+                        await user.send(
+                            compose_translation_reply(
+                                f"🌐 **Translation to {lang_label}** for message in {channel.mention}:",
+                                translated,
+                                note,
+                            )
+                        )
                     except discord.Forbidden:
                         pass
             else:
-                note = conversion_note(message.content)
-                body = f"🌐 **Translation ({lang_label}):**\n{translated}"
-                if note:
-                    body = f"{body}\n{note}"
-                await message.reply(body, mention_author=False)
+                await message.reply(
+                    compose_translation_reply(f"🌐 **Translation ({lang_label}):**", translated, note),
+                    mention_author=False,
+                )
         except Exception:
             logger.exception("Failed flag reaction translation for message %s", payload.message_id)
 
@@ -7641,12 +7652,7 @@ async def translate(interaction: discord.Interaction, text: str, language: app_c
         return
 
     label = TRANSLATE_LANGUAGE_BY_CODE.get(language.value, language.value)
-    if len(translated) > 1900:
-        translated = translated[:1897] + "..."
-    note = conversion_note(text)
-    body = f"**Translated to {label}:**\n{translated}"
-    if note:
-        body = f"{body}\n{note}"
+    body = compose_translation_reply(f"**Translated to {label}:**", translated, conversion_note(text))
     await interaction.response.send_message(body, ephemeral=COMMAND_RESPONSES_EPHEMERAL)
     await log_interaction(interaction, action="translate", reason=f"target={language.value}", success=True)
 
@@ -7698,12 +7704,7 @@ async def translate_context_menu(interaction: discord.Interaction, message: disc
         await reply_ephemeral(interaction, f"Translation failed: {exc}")
         await log_interaction(interaction, action="translate_context_menu", reason=str(exc), success=False)
         return
-    if len(translated) > 1900:
-        translated = translated[:1897] + "..."
-    note = conversion_note(content)
-    body = f"🌐 **Translation (English):**\n{translated}"
-    if note:
-        body = f"{body}\n{note}"
+    body = compose_translation_reply("🌐 **Translation (English):**", translated, conversion_note(content))
     await interaction.response.send_message(body, ephemeral=True)
     await log_interaction(interaction, action="translate_context_menu", reason=f"msg_id={message.id}", success=True)
 

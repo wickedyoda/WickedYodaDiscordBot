@@ -107,8 +107,8 @@ def test_duplicate_measurements_are_collapsed() -> None:
         ("10 miles to km", "10 mi = 16.1 km"),
         ("100 kg to lb", "100 kg = 220 lb"),
         ("1.5 l to cups", "1.5 l = 6.34 cups"),
-        ("5'11\" to cm", "5'11\" ≈ 180 cm"),
-        ("180 cm in ft", "180 cm ≈ 5'11\""),
+        ("5'11\" to cm", "5'11\" = 180 cm"),
+        ("180 cm in ft", "180 cm = 5'11\""),
         ("72F", "72°F ≈ 22.2°C"),
     ],
 )
@@ -132,3 +132,48 @@ def test_bot_registers_the_convert_command_and_permission() -> None:
 def test_decimal_comma_and_thousands_separator() -> None:
     assert conversion_note("72,5°C") == "📐 72.5°C ≈ 162.5°F"
     assert conversion_note("1,000 m") == "📐 1000 m ≈ 3281 ft"
+
+
+# --- review findings -------------------------------------------------------
+
+
+def test_negative_and_decimal_heights() -> None:
+    assert conversion_note("He is -180 cm") == ""
+    assert conversion_note("She is 151.9 cm") == "📐 151.9 cm ≈ 4'11.8\""
+
+
+def test_small_nonzero_values_do_not_round_to_zero() -> None:
+    note = conversion_note("100 mg of powder")
+    assert "0 oz" not in note
+    assert "0.00353 oz" in note
+
+
+def test_absolute_zero_is_checked_in_celsius() -> None:
+    with pytest.raises(ValueError):
+        convert_value(-300.0, "c", "k")
+    assert convert_value(-200.0, "c", "f") == pytest.approx(-328.0)
+
+
+def test_fractions_are_not_read_as_denominators() -> None:
+    assert conversion_note("Add 1/2 cup of milk") == ""
+
+
+def test_explicit_target_outranks_the_height_default() -> None:
+    assert convert_query("180 cm to m") == "180 cm = 1.8 m"
+    assert convert_query("5'11\" to in") == "5'11\" = 71 in"
+
+
+def test_multiword_units_are_accepted() -> None:
+    assert convert_query("1 l to fl oz") == "1 l = 33.8 fl oz"
+
+
+def test_translation_reply_stays_inside_the_discord_limit() -> None:
+    import bot as bot_module
+
+    header = "🌐 **Translation (German):**"
+    note = "📐 " + " · ".join(["72°F ≈ 22.2°C"] * 5)
+    body = bot_module.compose_translation_reply(header, "x" * 5000, note)
+    assert len(body) <= 1990
+    assert body.startswith(header)
+    assert note in body
+    assert body.rstrip().endswith(note)
