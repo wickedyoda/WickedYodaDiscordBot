@@ -17,6 +17,7 @@ class ReactionRolesWebCallbacks:
         truncate_log_text,
         logger,
         validate_reaction_role_message_for_guild,
+        validate_reaction_role_role_for_guild=None,
     ):
         self.normalize_target_guild_id = normalize_target_guild_id
         self.normalize_reaction_role_emoji = normalize_reaction_role_emoji
@@ -30,6 +31,7 @@ class ReactionRolesWebCallbacks:
         self.truncate_log_text = truncate_log_text
         self.logger = logger
         self.validate_reaction_role_message_for_guild = validate_reaction_role_message_for_guild
+        self.validate_reaction_role_role_for_guild = validate_reaction_role_role_for_guild or (lambda _guild_id, _role_id: {"ok": True})
 
     def build_reaction_roles_web_payload(self, guild_id: int):
         safe_guild_id = self.normalize_target_guild_id(guild_id)
@@ -79,6 +81,17 @@ class ReactionRolesWebCallbacks:
                         ),
                     }
 
+                role_validation = self.validate_reaction_role_role_for_guild(safe_guild_id, role_id)
+                if not isinstance(role_validation, dict) or not role_validation.get("ok"):
+                    return {
+                        "ok": False,
+                        "error": str(
+                            (role_validation or {}).get("error")
+                            if isinstance(role_validation, dict)
+                            else "That role cannot be assigned by the bot."
+                        ),
+                    }
+
                 original_message_id = self.normalize_reaction_role_message_id(payload.get("original_message_id"))
                 original_emoji = self.normalize_reaction_role_emoji(payload.get("original_emoji"))
                 if (
@@ -107,7 +120,7 @@ class ReactionRolesWebCallbacks:
                     moderator=audit_actor,
                     target=str(role_id),
                     reason=self.truncate_log_text(f"{message_id} {emoji['emoji_key']} {status}"),
-                    guild_id=safe_guild_id,
+                    guild=str(safe_guild_id),
                 )
                 message = "Reaction role mapping saved."
             elif action == "set_status":
@@ -131,7 +144,7 @@ class ReactionRolesWebCallbacks:
                     moderator=audit_actor,
                     target=str(payload.get("role_id") or ""),
                     reason=self.truncate_log_text(f"{message_id} {emoji['emoji_key']} -> {status}"),
-                    guild_id=safe_guild_id,
+                    guild=str(safe_guild_id),
                 )
                 message = f"Reaction role mapping marked {status}."
             elif action == "delete":
@@ -147,7 +160,7 @@ class ReactionRolesWebCallbacks:
                     moderator=audit_actor,
                     target=str(payload.get("role_id") or ""),
                     reason=self.truncate_log_text(f"{message_id} {emoji['emoji_key']}"),
-                    guild_id=safe_guild_id,
+                    guild=str(safe_guild_id),
                 )
                 message = "Reaction role mapping deleted."
             else:

@@ -724,7 +724,7 @@ PAGE_TEMPLATE = """
                 <option value="{{ url_for('status_page') }}">Status</option>
                 <option value="{{ url_for('honeypot') }}">Honeypot</option>
                 <option value="{{ url_for('role_access') }}">Role Access</option>
-                <option value="{{ url_for('reaction_roles') }}">Reaction Roles</option>
+                <option value="{{ url_for('reaction_roles_page') }}">Reaction Roles</option>
                 <option value="{{ url_for('discourse') }}">Discourse</option>
                 <option value="{{ url_for('translation_page') }}">Translation</option>
                 {% if session.get("is_admin") %}
@@ -829,7 +829,7 @@ PAGE_TEMPLATE = """
             <option value="{{ url_for('status_page') }}">Status</option>
             <option value="{{ url_for('honeypot') }}">Honeypot</option>
             <option value="{{ url_for('role_access') }}">Role Access</option>
-            <option value="{{ url_for('reaction_roles') }}">Reaction Roles</option>
+            <option value="{{ url_for('reaction_roles_page') }}">Reaction Roles</option>
             <option value="{{ url_for('discourse') }}">Discourse</option>
             <option value="{{ url_for('translation_page') }}">Translation</option>
             {% if session.get("is_admin") %}
@@ -2937,10 +2937,166 @@ PAGE_TEMPLATE = """
         <p class="small text-secondary">Map roles, required roles, and access rules.</p>
       </div>
     {% elif page == "reaction_roles" %}
-      <div class="card card-soft p-3">
-        <h1 class="h5 mb-3">Reaction Roles</h1>
-        <p class="small text-secondary">Message reaction role assignments.</p>
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+          <h1 class="h5 mb-1">Reaction Roles</h1>
+          <p class="small text-secondary mb-0">Members self-assign roles by reacting. Changes take effect on the next reaction — no restart.</p>
+        </div>
+        {% if reaction_roles.ok %}<span class="badge text-bg-secondary">{{ reaction_roles.mappings|length }} mapping(s)</span>{% endif %}
       </div>
+
+      {% if not reaction_roles.ok %}
+        <div class="alert alert-danger mb-0">{{ reaction_roles.error }}</div>
+      {% else %}
+
+      <div class="card card-soft p-3 mb-3">
+        <h2 class="h6 mb-1">Post a new role menu</h2>
+        <p class="small text-secondary mb-3">The bot posts an embed in the channel, adds every reaction, and saves the mappings in one step.</p>
+        <form method="post" action="{{ url_for('reaction_roles_create') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-4">
+              <label class="form-label small fw-semibold" for="menu_channel">Channel</label>
+              <select class="form-select form-select-sm" id="menu_channel" name="channel_id" required {% if not can_manage_guild %}disabled{% endif %}>
+                {% for ch in reaction_roles.channels %}<option value="{{ ch.id }}">{{ ch.name }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-8">
+              <label class="form-label small fw-semibold" for="menu_title">Title</label>
+              <input class="form-control form-control-sm" id="menu_title" name="title" maxlength="256" placeholder="Pick your roles" {% if not can_manage_guild %}disabled{% endif %}>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold" for="menu_description">Description</label>
+              <input class="form-control form-control-sm" id="menu_description" name="description" maxlength="2000" placeholder="React below to add or remove a role." {% if not can_manage_guild %}disabled{% endif %}>
+            </div>
+          </div>
+
+          <datalist id="server-emojis">
+            {% for e in (reaction_roles.emojis or []) %}<option value="{{ e.text }}" label=":{{ e.name }}:">{{ e.name }}</option>{% endfor %}
+          </datalist>
+          <div id="menu-entries" class="vstack gap-2 mb-2">
+            {% for i in range(0, 4) %}
+            <div class="row g-2 align-items-center menu-entry">
+              <div class="col-4 col-md-3">
+                <input class="form-control form-control-sm" name="entry_emoji" list="server-emojis" placeholder="😎 or :name:" aria-label="Emoji" {% if not can_manage_guild %}disabled{% endif %}>
+              </div>
+              <div class="col-8 col-md-6">
+                <select class="form-select form-select-sm" name="entry_role" aria-label="Role" {% if not can_manage_guild %}disabled{% endif %}>
+                  <option value="">Choose a role…</option>
+                  {% for role in reaction_roles.roles %}<option value="{{ role.id }}">@{{ role.name }}</option>{% endfor %}
+                </select>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          <button type="button" class="btn btn-outline-secondary btn-sm mb-3" id="add-menu-entry" {% if not can_manage_guild %}disabled{% endif %}>+ Add another row</button>
+
+          <div class="d-flex align-items-center gap-2">
+            <button type="submit" class="btn btn-primary btn-sm" {% if not can_manage_guild %}disabled{% endif %}>Post role menu</button>
+            <span class="small text-secondary">Max 20 reactions per menu. Emoji must be unique. Custom emoji must belong to this server — pick one from the list or type <code>:name:</code>.</span>
+          </div>
+        </form>
+      </div>
+
+      <div class="card card-soft p-3 mb-3">
+        <h2 class="h6 mb-3">Mappings</h2>
+        {% if reaction_roles.mappings %}
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead>
+              <tr><th>Message</th><th class="d-none d-md-table-cell">Channel</th><th>Emoji</th><th>Role</th><th>Status</th><th class="text-end">Actions</th></tr>
+            </thead>
+            <tbody>
+              {% for m in reaction_roles.mappings %}
+              <tr>
+                <td><a class="link-light" href="https://discord.com/channels/{{ m.guild_id }}/{{ m.channel_id }}/{{ m.message_id }}" target="_blank" rel="noopener noreferrer">{{ m.message_id }}</a></td>
+                <td class="small text-secondary d-none d-md-table-cell">{{ m.channel_name or m.channel_id }}</td>
+                <td class="fs-5">{{ m.emoji_text }}</td>
+                <td>{% if m.role_exists %}@{{ m.role_name }}{% else %}<span class="text-danger">deleted role ({{ m.role_id }})</span>{% endif %}</td>
+                <td>
+                  {% if m.status == "active" %}<span class="badge text-bg-success">active</span>
+                  {% elif m.status == "paused" %}<span class="badge text-bg-warning">paused</span>
+                  {% else %}<span class="badge text-bg-secondary">disabled</span>{% endif %}
+                </td>
+                <td class="text-end">
+                  <form method="post" action="{{ url_for('reaction_roles_save') }}" class="d-inline">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="message_id" value="{{ m.message_id }}">
+                    <input type="hidden" name="channel_id" value="{{ m.channel_id }}">
+                    <input type="hidden" name="emoji" value="{{ m.emoji_text }}">
+                    <input type="hidden" name="role_id" value="{{ m.role_id }}">
+                    <input type="hidden" name="status" value="{% if m.status == 'active' %}paused{% else %}active{% endif %}">
+                    <button class="btn btn-outline-secondary btn-sm" name="action" value="set_status" {% if not can_manage_guild %}disabled{% endif %}>{% if m.status == 'active' %}Pause{% else %}Activate{% endif %}</button>
+                  </form>
+                  <form method="post" action="{{ url_for('reaction_roles_save') }}" class="d-inline" onsubmit="return confirm('Delete this mapping?');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <input type="hidden" name="message_id" value="{{ m.message_id }}">
+                    <input type="hidden" name="emoji" value="{{ m.emoji_text }}">
+                    <input type="hidden" name="role_id" value="{{ m.role_id }}">
+                    <button class="btn btn-outline-danger btn-sm" name="action" value="delete" {% if not can_manage_guild %}disabled{% endif %}>Delete</button>
+                  </form>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="small text-secondary mb-0">No mappings yet. Post a role menu above, or attach a role to an existing message below.</p>
+        {% endif %}
+      </div>
+
+      <div class="card card-soft p-3">
+        <h2 class="h6 mb-1">Attach a role to an existing message</h2>
+        <p class="small text-secondary mb-3">Use this when the message already exists. The bot verifies the message is in the channel before saving.</p>
+        <form method="post" action="{{ url_for('reaction_roles_save') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="save">
+          <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-3">
+              <label class="form-label small fw-semibold" for="map_channel">Channel</label>
+              <select class="form-select form-select-sm" id="map_channel" name="channel_id" required {% if not can_manage_guild %}disabled{% endif %}>
+                {% for ch in reaction_roles.channels %}<option value="{{ ch.id }}">{{ ch.name }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small fw-semibold" for="map_message">Message ID</label>
+              <input class="form-control form-control-sm" id="map_message" name="message_id" required inputmode="numeric" pattern="[0-9]+" {% if not can_manage_guild %}disabled{% endif %}>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small fw-semibold" for="map_emoji">Emoji</label>
+              <input class="form-control form-control-sm" id="map_emoji" name="emoji" list="server-emojis" required placeholder="😎 or :name:" {% if not can_manage_guild %}disabled{% endif %}>
+            </div>
+            <div class="col-6 col-md-3">
+              <label class="form-label small fw-semibold" for="map_role">Role</label>
+              <select class="form-select form-select-sm" id="map_role" name="role_id" required {% if not can_manage_guild %}disabled{% endif %}>
+                {% for role in reaction_roles.roles %}<option value="{{ role.id }}">@{{ role.name }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-6 col-md-1">
+              <button type="submit" class="btn btn-primary btn-sm w-100" {% if not can_manage_guild %}disabled{% endif %}>Save</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <script>
+        (function () {
+          var container = document.getElementById("menu-entries");
+          var button = document.getElementById("add-menu-entry");
+          if (!container || !button) { return; }
+          button.addEventListener("click", function () {
+            if (container.querySelectorAll(".menu-entry").length >= 20) { return; }
+            var row = container.querySelector(".menu-entry").cloneNode(true);
+            row.querySelectorAll("input, select").forEach(function (el) {
+              el.value = "";
+              if (el.tagName === "SELECT") { el.selectedIndex = 0; }
+            });
+            container.appendChild(row);
+          });
+        })();
+      </script>
+      {% endif %}
     {% elif page == "discourse" %}
       <div class="card card-soft p-3">
         <h1 class="h5 mb-3">Discourse</h1>
