@@ -397,7 +397,7 @@ PAGE_TEMPLATE = """\
             ("uptime_kuma_page", "Uptime Kuma", "bi-bar-chart", "Manage Kuma monitors", "muted"),
             ("translation_page", "Auto-Translation", "bi-translate", "Flag reactions, live channels", "muted"),
             ("honeypot", "Honeypot", "bi-bug", "Trap channels & join guard", "warn"),
-            ("reaction_roles", "Reaction Roles", "bi-emoji-smile", "Reaction-to-role mapping", "muted"),
+            ("reaction_roles_page", "Reaction Roles", "bi-emoji-smile", "Reaction-to-role mapping", "muted"),
           ]),
           ("Community & Data", "bi-people", "Community & Data", [
             ("tag_responses", "Tag Responses", "bi-tags", "Tag → response mapping", "muted"),
@@ -492,7 +492,7 @@ PAGE_TEMPLATE = """\
       { name: "Uptime Kuma", url: "{{ url_for('uptime_kuma_page') }}", icon: "bi-bar-chart" },
       { name: "Auto-Translation", url: "{{ url_for('translation_page') }}", icon: "bi-translate" },
       { name: "Honeypot", url: "{{ url_for('honeypot') }}", icon: "bi-bug" },
-      { name: "Reaction Roles", url: "{{ url_for('reaction_roles') }}", icon: "bi-emoji-smile" },
+      { name: "Reaction Roles", url: "{{ url_for('reaction_roles_page') }}", icon: "bi-emoji-smile" },
       { name: "Tag Responses", url: "{{ url_for('tag_responses') }}", icon: "bi-tags" },
       { name: "Member Activity", url: "{{ url_for('member_activity_page') }}", icon: "bi-people" },
       { name: "Random User", url: "{{ url_for('random_user_page') }}", icon: "bi-shuffle" },
