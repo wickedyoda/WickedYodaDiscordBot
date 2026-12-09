@@ -200,8 +200,35 @@ Roll commands support RPG presets plus dice expression input. See `/roll` for cu
 - Bot action:
   - Uses `TRANSLATE_API_URL` (default LibreTranslate)
   - Returns translated text
+  - Appends a `📐` conversion line when the text contains measurements (see below)
   - Reply visibility follows `COMMAND_RESPONSES_EPHEMERAL`
   - Logs success/failure to configured guild log channel (or global `Bot_Log_Channel` fallback) and SQLite
+
+## `/convert`
+- Description: Convert temperatures, distances, weights and volumes.
+- Parameters:
+  - `value` (`str`) - e.g. `72 F to C`, `10 miles`, `180 cm`, `5'11"`, `100 kg`
+- Required user permissions: none
+- Bot action:
+  - With `to`/`in` (`72 F to C`) converts to the named unit
+  - Without a target, converts to the other system (`10 miles` → km)
+  - Understands `°C/°F/K`, mm/cm/m/km, in/ft/yd/mi, mg/g/kg/t, oz/lb/st,
+    ml/l/fl oz/cup/pt/qt/gal, m/s/km/h/mph/kn, m²/ha/acre/ft²
+  - Ephemeral reply; logs success/failure like other commands
+
+### Measurement conversion in translations
+Every translation surface — `/translate`, the *Translate to English* context
+menu, flag reactions and channel auto-translation — appends one line when the
+original message contains measurements:
+
+```
+📐 72°F ≈ 22.2°C · 25 mph ≈ 40.2 km/h
+```
+
+The line is built from the **original** text, capped at five items, and omitted
+when nothing parses. The scan is conservative: a unit must sit next to its
+number and not inside a longer word, so `12 in the box` and `meet at 5 pm` are
+left alone.
 
 ## `/wikihelp`
 - Description: Search the configured game help wiki.

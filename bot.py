@@ -70,6 +70,7 @@ from app.reaction_roles import (
 )
 from app.reaction_roles_schema import ensure_reaction_roles_schema_locked
 from app.translation import TranslationStore, get_lang_for_flag
+from app.units import conversion_note, convert_query
 from core.bot_constants import (
     COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
     COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
@@ -6260,10 +6261,11 @@ class ModerationBot(commands.Bot):
                                 lang_label = TRANSLATE_LANGUAGE_BY_CODE.get(target_lang, target_lang)
                                 if len(translated) > 1900:
                                     translated = translated[:1897] + "..."
-                                await message.reply(
-                                    f"🌐 **Auto-Translation ({lang_label}):**\n{translated}",
-                                    mention_author=False,
-                                )
+                                note = conversion_note(content)
+                                body = f"🌐 **Auto-Translation ({lang_label}):**\n{translated}"
+                                if note:
+                                    body = f"{body}\n{note}"
+                                await message.reply(body, mention_author=False)
                 except Exception:
                     logger.exception("Failed channel auto-translation in channel %s", message.channel.id)
         await self.process_commands(message)
@@ -6370,10 +6372,11 @@ class ModerationBot(commands.Bot):
                     except discord.Forbidden:
                         pass
             else:
-                await message.reply(
-                    f"🌐 **Translation ({lang_label}):**\n{translated}",
-                    mention_author=False,
-                )
+                note = conversion_note(message.content)
+                body = f"🌐 **Translation ({lang_label}):**\n{translated}"
+                if note:
+                    body = f"{body}\n{note}"
+                await message.reply(body, mention_author=False)
         except Exception:
             logger.exception("Failed flag reaction translation for message %s", payload.message_id)
 
@@ -7640,11 +7643,33 @@ async def translate(interaction: discord.Interaction, text: str, language: app_c
     label = TRANSLATE_LANGUAGE_BY_CODE.get(language.value, language.value)
     if len(translated) > 1900:
         translated = translated[:1897] + "..."
-    await interaction.response.send_message(
-        f"**Translated to {label}:**\n{translated}",
-        ephemeral=COMMAND_RESPONSES_EPHEMERAL,
-    )
+    note = conversion_note(text)
+    body = f"**Translated to {label}:**\n{translated}"
+    if note:
+        body = f"{body}\n{note}"
+    await interaction.response.send_message(body, ephemeral=COMMAND_RESPONSES_EPHEMERAL)
     await log_interaction(interaction, action="translate", reason=f"target={language.value}", success=True)
+
+
+@bot.tree.command(
+    name="convert",
+    description="Convert temperatures, distances, weights and volumes (e.g. 72 F to C).",
+)
+@app_commands.describe(value="A measurement, e.g. '72 F to C', '10 miles', '180 cm', '5'11\"'")
+async def convert(interaction: discord.Interaction, value: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "convert"):
+        await log_interaction(interaction, action="convert", reason="permission denied", success=False)
+        return
+    result = convert_query(value)
+    if not result:
+        await reply_ephemeral(
+            interaction,
+            "I could not read that measurement. Try `72 F to C`, `10 miles`, `100 kg` or `5'11\"`.",
+        )
+        await log_interaction(interaction, action="convert", reason="unparsed", success=False)
+        return
+    await reply_ephemeral(interaction, f"📐 {result}")
+    await log_interaction(interaction, action="convert", reason=truncate_log_text(value), success=True)
 
 
 @bot.tree.context_menu(name="Translate to English")
@@ -7675,10 +7700,11 @@ async def translate_context_menu(interaction: discord.Interaction, message: disc
         return
     if len(translated) > 1900:
         translated = translated[:1897] + "..."
-    await interaction.response.send_message(
-        f"🌐 **Translation (English):**\n{translated}",
-        ephemeral=True,
-    )
+    note = conversion_note(content)
+    body = f"🌐 **Translation (English):**\n{translated}"
+    if note:
+        body = f"{body}\n{note}"
+    await interaction.response.send_message(body, ephemeral=True)
     await log_interaction(interaction, action="translate_context_menu", reason=f"msg_id={message.id}", success=True)
 
 
