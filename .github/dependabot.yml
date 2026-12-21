@@ -17,7 +17,6 @@ updates:
     commit-message:
       prefix: "chore(deps)"
       prefix-development: "chore(deps-dev)"
-      include: "scope"
     groups:
       # Routine minor and patch bumps arrive as one PR; major bumps stay
       # separate because they need reading.
@@ -43,7 +42,6 @@ updates:
       - "python"
     commit-message:
       prefix: "chore(deps)"
-      include: "scope"
     groups:
       watchtower-minor-patch:
         applies-to: "version-updates"
@@ -66,7 +64,6 @@ updates:
       - "github_actions"
     commit-message:
       prefix: "chore(ci)"
-      include: "scope"
     groups:
       # Every github/codeql-action step in a workflow must run the same version;
       # a single-step bump fails with "Loaded a configuration file for version X,
