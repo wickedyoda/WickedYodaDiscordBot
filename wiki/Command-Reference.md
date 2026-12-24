@@ -643,12 +643,17 @@ Message tags are also supported for `!tag` style messages when message content i
   - Logs success/failure
 
 ## `/purge`
-- Description: Delete recent messages.
+- Description: Delete recent messages, optionally only those matching a filter.
 - Parameters:
-  - `amount` (`int`, range `1-100`) - number of recent messages to delete
+  - `amount` (`int`, range `1-100`) - number of recent messages to scan
+  - `member` (`discord.Member`, optional) - only delete messages from this member
+  - `contains` (`str`, optional) - only delete messages containing this text (case-insensitive)
+  - `bots_only` (`bool`, optional) - only delete messages from bots and webhooks
 - Required user permissions: `Manage Messages`
 - Bot action:
-  - Deletes messages and replies with count
+  - Without filters: deletes the last `amount` messages
+  - With filters: scans `amount` recent messages and deletes only the matches
+  - Replies with the deleted count (and the filter applied)
   - Logs success/failure
 
 ## `/unban`
@@ -661,6 +666,65 @@ Message tags are also supported for `!tag` style messages when message content i
   - Attempts unban by ID
   - Reply visibility follows `COMMAND_RESPONSES_EPHEMERAL`
   - Logs success/failure to configured guild log channel (or global `Bot_Log_Channel` fallback) and SQLite action history
+
+## `/tempban`
+- Description: Ban a member temporarily; they are unbanned automatically when it expires.
+- Parameters:
+  - `member` (`discord.Member`) - member to ban
+  - `duration` (`str`) - `30m`, `12h`, `7d`, `2w`, `1d 12h` (max 365 days)
+  - `reason` (`str`, optional)
+  - `delete_days` (`int`, range `0-7`) - days of message history to delete
+- Required user permissions: `Ban Members`
+- Bot action:
+  - Bans the member and records a `tempban` case with `duration_minutes`
+  - Stores the expiry in `mod_temp_bans`; the sweeper task runs every 60 seconds
+    and unbans expired entries (`unban` case, source `scheduler`), logging to the
+    guild log channel
+  - A manual `/ban` replaces the temp ban; a manual `/unban` cancels it
+  - Replies with the duration, auto-unban time and case number
+
+## `/banlist`
+- Description: List banned users and the reason for each ban.
+- Parameters:
+  - `limit` (`int`, range `1-50`, default `20`)
+- Required user permissions: `Ban Members`
+- Bot action:
+  - Reads `guild.bans()` and lists `user (id) — reason`; active temp bans are
+    annotated with their expiry time
+  - Output is chunked to respect Discord's message limit
+
+## `/voicekick`
+- Description: Disconnect a member from their voice channel.
+- Parameters:
+  - `member` (`discord.Member`), `reason` (`str`, optional)
+- Required user permissions: `Move Members`
+- Bot action: checks the member is in voice, disconnects, records a `voicekick` case
+
+## `/voicemute` / `/voiceunmute`
+- Required user permissions: `Mute Members`
+- Bot action: server-mutes or unmutes a member in voice; records `voicemute` / `voiceunmute` cases
+
+## `/voicedeafen` / `/voiceundeafen`
+- Required user permissions: `Deafen Members`
+- Bot action: server-deafens or undeafens a member in voice; records `voicedeafen` / `voiceundeafen` cases
+
+## `/modstats`
+- Description: Show moderator activity for the recent past.
+- Parameters:
+  - `days` (`int`, range `1-365`, default `30`)
+- Required user permissions: moderator command policy
+- Bot action:
+  - Aggregates `mod_cases` by moderator and action for the window
+  - Lists the top 15 moderators with per-action counts
+
+## `/userinfo`
+- Description: Show moderation details for a member.
+- Parameters:
+  - `member` (`discord.Member`, optional; defaults to the caller)
+- Required user permissions: moderator command policy
+- Bot action:
+  - Embed: user ID, account creation, join date, roles
+  - Counts warnings and staff notes, lists the five most recent cases
 
 ## `/addrole`
 - Description: Add a role to a member.
@@ -690,7 +754,7 @@ Message tags are also supported for `!tag` style messages when message content i
 
 ## Shared Error Behavior
 
-For moderation commands (`kick`, `ban`, `timeout`, `untimeout`, `purge`):
+For moderation commands (`kick`, `ban`, `tempban`, `timeout`, `untimeout`, `purge`, `voicekick`, `voicemute`, `voicedeafen`, `modstats`, `userinfo`):
 
 - Missing user permissions:
   - User gets ephemeral `You do not have permission to use this command.`

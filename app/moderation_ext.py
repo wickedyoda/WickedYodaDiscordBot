@@ -40,6 +40,7 @@ CASE_ACTIONS = (
     "timeout",
     "kick",
     "ban",
+    "tempban",
     "softban",
     "unban",
     "note",
@@ -48,6 +49,11 @@ CASE_ACTIONS = (
     "quarantine",
     "lockdown",
     "sharedban",
+    "voicekick",
+    "voicemute",
+    "voiceunmute",
+    "voicedeafen",
+    "voiceundeafen",
 )
 
 _STORE_CACHE: dict[str, ModerationStore] = {}
@@ -69,6 +75,76 @@ def parse_iso(value: str | None) -> datetime | None:
         return datetime.strptime(str(value), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
     except (TypeError, ValueError):
         return None
+
+
+DURATION_UNIT_SECONDS = {
+    "s": 1,
+    "sec": 1,
+    "secs": 1,
+    "second": 1,
+    "seconds": 1,
+    "m": 60,
+    "min": 60,
+    "mins": 60,
+    "minute": 60,
+    "minutes": 60,
+    "h": 3600,
+    "hr": 3600,
+    "hrs": 3600,
+    "hour": 3600,
+    "hours": 3600,
+    "d": 86400,
+    "day": 86400,
+    "days": 86400,
+    "w": 604800,
+    "week": 604800,
+    "weeks": 604800,
+}
+_DURATION_TOKEN = re.compile(r"(\d+)\s*([a-z]+)", re.IGNORECASE)
+
+
+def parse_duration(text: str | None) -> int | None:
+    """Parse '30m', '12h', '7d', '2w', '1d 12h' into seconds. None if unreadable.
+
+    The whole string must be duration tokens: '7d please' is rejected rather
+    than silently read as seven days.
+    """
+    if not text:
+        return None
+    raw = str(text).strip().lower()
+    if not raw:
+        return None
+    total = 0
+    consumed = 0
+    for match in _DURATION_TOKEN.finditer(raw):
+        if raw[consumed : match.start()].strip(" ,."):
+            return None
+        unit = DURATION_UNIT_SECONDS.get(match.group(2))
+        if unit is None:
+            return None
+        total += int(match.group(1)) * unit
+        consumed = match.end()
+    if raw[consumed:].strip(" ,."):
+        return None
+    return total if total > 0 else None
+
+
+def format_duration(seconds: int) -> str:
+    """Render seconds as the two largest units: 604800 -> '7d', 90000 -> '1d 1h'."""
+    remaining = max(0, int(seconds))
+    if remaining == 0:
+        return "0s"
+    parts: list[str] = []
+    for label, size in (("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        if remaining >= size and len(parts) < 2:
+            count, remaining = divmod(remaining, size)
+            parts.append(f"{count}{label}")
+    return " ".join(parts)
+
+
+def iso_after(seconds: int, *, start: datetime | None = None) -> str:
+    moment = (start or utc_now()) + timedelta(seconds=max(0, int(seconds)))
+    return moment.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _json_list(raw: Any) -> list:
@@ -371,6 +447,26 @@ class ModerationStore:
                     added_by TEXT,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS mod_temp_bans (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    user_name TEXT,
+                    reason TEXT,
+                    moderator_id INTEGER,
+                    moderator_name TEXT,
+                    case_number INTEGER,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active',
+                    resolved_at TEXT,
+                    resolution TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_mod_temp_bans_due
+                    ON mod_temp_bans (status, expires_at);
+                CREATE INDEX IF NOT EXISTS idx_mod_temp_bans_user
+                    ON mod_temp_bans (guild_id, user_id, status);
 
                 CREATE TABLE IF NOT EXISTS mod_automod_settings (
                     guild_id INTEGER PRIMARY KEY,
@@ -798,6 +894,101 @@ class ModerationStore:
     def list_shared_bans(self, limit: int = 200) -> list[dict]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM mod_shared_bans ORDER BY created_at DESC LIMIT ?", (max(1, int(limit)),)).fetchall()
+        return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------- temp bans
+    def add_temp_ban(
+        self,
+        *,
+        guild_id: int,
+        user_id: int,
+        user_name: str = "",
+        reason: str = "",
+        moderator_id: int | None = None,
+        moderator_name: str = "",
+        case_number: int | None = None,
+        expires_at: str,
+    ) -> int:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO mod_temp_bans (
+                    guild_id, user_id, user_name, reason, moderator_id, moderator_name,
+                    case_number, expires_at, created_at, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+                """,
+                (
+                    int(guild_id),
+                    int(user_id),
+                    str(user_name or ""),
+                    str(reason or ""),
+                    int(moderator_id) if moderator_id else None,
+                    str(moderator_name or ""),
+                    int(case_number) if case_number else None,
+                    str(expires_at),
+                    iso_now(),
+                ),
+            )
+            return int(cursor.lastrowid)
+
+    def get_active_temp_ban(self, guild_id: int, user_id: int) -> dict | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM mod_temp_bans WHERE guild_id = ? AND user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1",
+                (int(guild_id), int(user_id)),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_temp_bans(self, guild_id: int, *, active_only: bool = True, limit: int = 100) -> list[dict]:
+        clauses = ["guild_id = ?"]
+        params: list[Any] = [int(guild_id)]
+        if active_only:
+            clauses.append("status = 'active'")
+        params.append(max(1, int(limit)))
+        query = "SELECT * FROM mod_temp_bans WHERE " + " AND ".join(clauses) + " ORDER BY expires_at ASC LIMIT ?"
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def due_temp_bans(self, *, now: str | None = None, limit: int = 50) -> list[dict]:
+        moment = now or iso_now()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mod_temp_bans WHERE status = 'active' AND expires_at <= ? ORDER BY expires_at ASC LIMIT ?",
+                (str(moment), max(1, int(limit))),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def resolve_temp_ban(self, ban_id: int, *, resolution: str = "expired") -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE mod_temp_bans SET status = ?, resolved_at = ?, resolution = ? WHERE id = ? AND status = 'active'",
+                ("resolved", iso_now(), str(resolution or "expired"), int(ban_id)),
+            )
+            return cursor.rowcount > 0
+
+    def cancel_temp_ban(self, guild_id: int, user_id: int, *, resolution: str = "lifted") -> bool:
+        with self._lock, self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE mod_temp_bans SET status = 'resolved', resolved_at = ?, resolution = ? WHERE guild_id = ? AND user_id = ? AND status = 'active'",
+                (iso_now(), str(resolution or "lifted"), int(guild_id), int(user_id)),
+            )
+            return cursor.rowcount > 0
+
+    # ------------------------------------------------------ moderator stats
+    def moderator_stats(self, guild_id: int, *, since: str | None = None) -> list[dict]:
+        clauses = ["guild_id = ?", "moderator_id IS NOT NULL"]
+        params: list[Any] = [int(guild_id)]
+        if since:
+            clauses.append("created_at >= ?")
+            params.append(str(since))
+        query = (
+            "SELECT moderator_id, moderator_name, action, COUNT(*) AS total FROM mod_cases WHERE "
+            + " AND ".join(clauses)
+            + " GROUP BY moderator_id, action ORDER BY moderator_id, action"
+        )
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
 
     # ----------------------------------------------------------- automod cfg

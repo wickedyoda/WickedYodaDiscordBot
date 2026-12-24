@@ -50,7 +50,11 @@ from app.moderation_ext import (
     detect_spam,
     escalation_action,
     extract_urls,
+    format_duration,
+    iso_after,
     match_regex_rules,
+    parse_duration,
+    parse_iso,
     url_allowed,
 )
 from app.reaction_role_web_callbacks import ReactionRolesWebCallbacks
@@ -5719,6 +5723,7 @@ class ModerationBot(commands.Bot):
         self.web_thread: threading.Thread | None = None
         self.web_tls_thread: threading.Thread | None = None
         self.youtube_monitor_task: asyncio.Task | None = None
+        self.tempban_task: asyncio.Task | None = None
         self.member_activity_backfill_task: asyncio.Task | None = None
         self.web_channel_options: list[dict] = []
         self.web_role_options: list[dict] = []
@@ -5860,6 +5865,51 @@ class ModerationBot(commands.Bot):
                     logger.info("Web admin HTTPS started at https://%s:%s", WEB_BIND_HOST, WEB_TLS_PORT)
         if self.youtube_monitor_task is None:
             self.youtube_monitor_task = self.loop.create_task(self.youtube_monitor_loop(), name="youtube-monitor")
+        if self.tempban_task is None or self.tempban_task.done():
+            self.tempban_task = self.loop.create_task(self.tempban_sweeper_loop(), name="tempban-sweeper")
+
+    async def tempban_sweeper_loop(self) -> None:
+        """Lift temporary bans whose expiry has passed; one pass per minute."""
+        await self.wait_until_ready()
+        logger.info("Temporary ban sweeper started.")
+        while not self.is_closed():
+            try:
+                for entry in MOD_STORE.due_temp_bans():
+                    guild = self.get_guild(int(entry["guild_id"]))
+                    if guild is None:
+                        MOD_STORE.resolve_temp_ban(entry["id"], resolution="guild_unavailable")
+                        continue
+                    try:
+                        await guild.unban(
+                            discord.Object(id=int(entry["user_id"])),
+                            reason=f"Temporary ban expired (case #{entry.get('case_number')})",
+                        )
+                    except discord.NotFound:
+                        pass  # already unbanned by hand
+                    except discord.HTTPException as exc:
+                        logger.warning("Could not lift temporary ban id=%s: %s", entry.get("id"), exc)
+                        continue
+                    MOD_STORE.resolve_temp_ban(entry["id"], resolution="expired")
+                    case_number = MOD_STORE.create_case(
+                        guild_id=guild.id,
+                        action="unban",
+                        target_id=int(entry["user_id"]),
+                        target_name=str(entry.get("user_name") or ""),
+                        moderator_name="tempban-expiry",
+                        reason=f"Temporary ban expired (case #{entry.get('case_number')})",
+                        source="scheduler",
+                    )
+                    await log_action(
+                        self,
+                        "Temporary Ban Expired",
+                        f"<@{entry['user_id']}> was unbanned automatically — case `#{case_number}` "
+                        f"(temp ban case `#{entry.get('case_number')}`).",
+                        color=discord.Color.green(),
+                        guild_id=guild.id,
+                    )
+            except Exception:
+                logger.exception("Temporary ban sweeper failed")
+            await asyncio.sleep(60)
 
     async def on_ready(self) -> None:
         logger.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "n/a")
@@ -8798,6 +8848,7 @@ async def ban(
             reason=reason,
             delete_message_seconds=delete_days * 24 * 60 * 60,
         )
+        MOD_STORE.cancel_temp_ban(interaction.guild.id, member.id, resolution="replaced_by_permanent_ban")
         case_number = await _create_mod_case(interaction, action="ban", target=member, reason=reason)
         await reply_ephemeral(interaction, f"Banned {member.mention} — case `#{case_number}`.")
         await log_interaction(interaction, action="ban", target=member, reason=f"#{case_number}: {reason}", success=True)
@@ -8847,10 +8898,21 @@ async def untimeout(
         await log_interaction(interaction, action="untimeout", target=member, reason=str(reason), success=False)
 
 
-@bot.tree.command(name="purge", description="Delete a number of recent messages.")
+@bot.tree.command(name="purge", description="Delete recent messages, optionally only those matching a filter.")
 @app_commands.checks.has_permissions(manage_messages=True)
-@app_commands.describe(amount="Number of messages to delete (1-100)")
-async def purge(interaction: discord.Interaction, amount: app_commands.Range[int, 1, 100]) -> None:
+@app_commands.describe(
+    amount="Number of recent messages to scan (1-100)",
+    member="Only delete messages from this member",
+    contains="Only delete messages containing this text",
+    bots_only="Only delete messages from bots and webhooks",
+)
+async def purge(
+    interaction: discord.Interaction,
+    amount: app_commands.Range[int, 1, 100],
+    member: discord.Member | None = None,
+    contains: str | None = None,
+    bots_only: bool = False,
+) -> None:
     if not await ensure_interaction_command_access(interaction, "purge"):
         return
     if interaction.channel is None:
@@ -8858,14 +8920,42 @@ async def purge(interaction: discord.Interaction, amount: app_commands.Range[int
         await log_interaction(interaction, action="purge", reason="No channel context", success=False)
         return
 
+    needle = (contains or "").strip().lower() or None
+    filtered = bool(member or needle or bots_only)
+    check = None
+    if filtered:
+
+        def check(message: discord.Message) -> bool:
+            if member is not None and message.author.id != member.id:
+                return False
+            if bots_only and not message.author.bot:
+                return False
+            if needle is not None and needle not in (message.content or "").lower():
+                return False
+            return True
+
     try:
         await interaction.response.defer(ephemeral=COMMAND_RESPONSES_EPHEMERAL)
-        deleted = await interaction.channel.purge(limit=amount)
+        if check is not None:
+            deleted = await interaction.channel.purge(limit=amount, check=check)
+        else:
+            deleted = await interaction.channel.purge(limit=amount)
+        summary = f"Deleted {len(deleted)} message(s)"
+        if filtered:
+            summary = f"Scanned {amount} recent message(s); deleted {len(deleted)} matching"
+            parts = []
+            if member is not None:
+                parts.append(f"member {member.mention}")
+            if needle is not None:
+                parts.append(f"containing `{needle}`")
+            if bots_only:
+                parts.append("bots only")
+            summary += f" ({', '.join(parts)})"
         await interaction.followup.send(
-            f"Deleted {len(deleted)} message(s).",
+            summary + ".",
             ephemeral=COMMAND_RESPONSES_EPHEMERAL,
         )
-        await log_interaction(interaction, action="purge", reason=f"Deleted {len(deleted)} messages", success=True)
+        await log_interaction(interaction, action="purge", reason=summary, success=True)
     except Exception as exc:
         await reply_ephemeral(interaction, f"Failed to purge messages: {exc}")
         await log_interaction(interaction, action="purge", reason=str(exc), success=False)
@@ -8888,6 +8978,7 @@ async def unban(interaction: discord.Interaction, user_id: str, reason: str | No
         return
     try:
         await interaction.guild.unban(discord.Object(id=target_user_id), reason=reason)
+        MOD_STORE.cancel_temp_ban(interaction.guild.id, target_user_id, resolution="lifted_by_moderator")
         case_number = await _create_mod_case(
             interaction,
             action="unban",
@@ -8902,6 +8993,275 @@ async def unban(interaction: discord.Interaction, user_id: str, reason: str | No
     except Exception as exc:
         await reply_ephemeral(interaction, f"Failed to unban user: {exc}")
         await log_interaction(interaction, action="unban", reason=f"{target_user_id}: {exc}", success=False)
+
+
+TEMP_BAN_MAX_SECONDS = 365 * 24 * 60 * 60
+
+
+@bot.tree.command(name="tempban", description="Ban a member temporarily; they are unbanned automatically when it expires.")
+@app_commands.checks.has_permissions(ban_members=True)
+@app_commands.describe(
+    member="Member to ban",
+    duration="How long: 30m, 12h, 7d, 2w",
+    reason="Reason for the ban",
+    delete_days="Delete message history (0-7)",
+)
+async def tempban(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    duration: str,
+    reason: str | None = "No reason provided",
+    delete_days: app_commands.Range[int, 0, 7] = 0,
+) -> None:
+    if not await ensure_interaction_command_access(interaction, "tempban"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="tempban", reason="No guild context", success=False)
+        return
+    seconds = parse_duration(duration)
+    if seconds is None:
+        await reply_ephemeral(interaction, "Could not read that duration. Use a value such as `30m`, `12h`, `7d` or `2w`.")
+        await log_interaction(interaction, action="tempban", reason=f"invalid duration: {duration}", success=False)
+        return
+    if seconds > TEMP_BAN_MAX_SECONDS:
+        await reply_ephemeral(interaction, "Temporary bans are capped at 365 days. Use `/ban` for anything longer.")
+        await log_interaction(interaction, action="tempban", reason=f"duration too long: {duration}", success=False)
+        return
+    try:
+        await interaction.guild.ban(
+            member,
+            reason=f"[tempban {format_duration(seconds)}] {reason}",
+            delete_message_seconds=delete_days * 24 * 60 * 60,
+        )
+        case_number = await _create_mod_case(
+            interaction,
+            action="tempban",
+            target=member,
+            reason=reason,
+            duration_minutes=max(1, seconds // 60),
+        )
+        MOD_STORE.add_temp_ban(
+            guild_id=interaction.guild.id,
+            user_id=member.id,
+            user_name=str(member),
+            reason=reason,
+            moderator_id=interaction.user.id,
+            moderator_name=_mod_actor_name(interaction),
+            case_number=case_number,
+            expires_at=iso_after(seconds),
+        )
+        unban_at = int((discord.utils.utcnow() + timedelta(seconds=seconds)).timestamp())
+        await reply_ephemeral(
+            interaction,
+            f"Temporarily banned {member.mention} for {format_duration(seconds)} — auto-unban <t:{unban_at}:R> — case `#{case_number}`.",
+        )
+        await log_interaction(interaction, action="tempban", target=member, reason=f"#{case_number}: {reason}", success=True)
+    except Exception as exc:
+        await reply_ephemeral(interaction, f"Failed to temporarily ban member: {exc}")
+        await log_interaction(interaction, action="tempban", target=member, reason=str(reason), success=False)
+
+
+@bot.tree.command(name="banlist", description="List banned users and the reason for each ban.")
+@app_commands.checks.has_permissions(ban_members=True)
+@app_commands.describe(limit="How many bans to list (1-50)")
+async def banlist(interaction: discord.Interaction, limit: app_commands.Range[int, 1, 50] = 20) -> None:
+    if not await ensure_interaction_command_access(interaction, "banlist"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="banlist", reason="No guild context", success=False)
+        return
+    try:
+        await interaction.response.defer(ephemeral=COMMAND_RESPONSES_EPHEMERAL)
+        lines: list[str] = []
+        async for entry in interaction.guild.bans(limit=limit):
+            reason = entry.reason or "no reason recorded"
+            suffix = ""
+            temp = MOD_STORE.get_active_temp_ban(interaction.guild.id, entry.user.id)
+            if temp:
+                expires = parse_iso(temp.get("expires_at"))
+                if expires is not None:
+                    suffix = f" — temp ban, expires <t:{int(expires.timestamp())}:R>"
+                else:
+                    suffix = f" — temp ban, expires {temp.get('expires_at')}"
+            lines.append(f"• **{entry.user}** (`{entry.user.id}`) — {reason}{suffix}")
+        if not lines:
+            await interaction.followup.send("No bans recorded.", ephemeral=COMMAND_RESPONSES_EPHEMERAL)
+            await log_interaction(interaction, action="banlist", reason="no bans", success=True)
+            return
+        text = f"**Bans (showing {len(lines)})**\n" + "\n".join(lines)
+        for chunk in chunk_text(text):
+            await interaction.followup.send(chunk, ephemeral=COMMAND_RESPONSES_EPHEMERAL)
+        await log_interaction(interaction, action="banlist", reason=f"listed {len(lines)} bans", success=True)
+    except Exception as exc:
+        await reply_ephemeral(interaction, f"Failed to list bans: {exc}")
+        await log_interaction(interaction, action="banlist", reason=str(exc), success=False)
+
+
+async def _voice_mod_action(
+    interaction: discord.Interaction,
+    member: discord.Member,
+    *,
+    action: str,
+    access_key: str,
+    reason: str | None,
+    verb: str,
+    mute: bool | None = None,
+    deafen: bool | None = None,
+) -> None:
+    if not await ensure_interaction_command_access(interaction, access_key):
+        return
+    if member.voice is None or member.voice.channel is None:
+        await reply_ephemeral(interaction, "That member is not connected to a voice channel.")
+        await log_interaction(interaction, action=access_key, target=member, reason="not in voice", success=False)
+        return
+    kwargs: dict[str, object] = {"reason": reason}
+    if mute is not None:
+        kwargs["mute"] = mute
+    if deafen is not None:
+        kwargs["deafen"] = deafen
+    try:
+        await member.edit(**kwargs)
+        case_number = await _create_mod_case(interaction, action=action, target=member, reason=reason or "No reason provided")
+        await reply_ephemeral(interaction, f"{verb} {member.mention} — case `#{case_number}`.")
+        await log_interaction(interaction, action=access_key, target=member, reason=f"#{case_number}: {reason}", success=True)
+    except Exception as exc:
+        await reply_ephemeral(interaction, f"Could not complete {action}: {exc}")
+        await log_interaction(interaction, action=access_key, target=member, reason=str(reason), success=False)
+
+
+@bot.tree.command(name="voicekick", description="Disconnect a member from their voice channel.")
+@app_commands.checks.has_permissions(move_members=True)
+@app_commands.describe(member="Member to disconnect", reason="Reason")
+async def voicekick(interaction: discord.Interaction, member: discord.Member, reason: str | None = "No reason provided") -> None:
+    if not await ensure_interaction_command_access(interaction, "voicekick"):
+        return
+    if member.voice is None or member.voice.channel is None:
+        await reply_ephemeral(interaction, "That member is not connected to a voice channel.")
+        await log_interaction(interaction, action="voicekick", target=member, reason="not in voice", success=False)
+        return
+    try:
+        await member.move_to(None, reason=reason)
+        case_number = await _create_mod_case(interaction, action="voicekick", target=member, reason=reason or "No reason provided")
+        await reply_ephemeral(interaction, f"Disconnected {member.mention} from voice — case `#{case_number}`.")
+        await log_interaction(interaction, action="voicekick", target=member, reason=f"#{case_number}: {reason}", success=True)
+    except Exception as exc:
+        await reply_ephemeral(interaction, f"Failed to disconnect member: {exc}")
+        await log_interaction(interaction, action="voicekick", target=member, reason=str(reason), success=False)
+
+
+@bot.tree.command(name="voicemute", description="Server-mute a member in voice.")
+@app_commands.checks.has_permissions(mute_members=True)
+@app_commands.describe(member="Member to mute", reason="Reason")
+async def voicemute(interaction: discord.Interaction, member: discord.Member, reason: str | None = "No reason provided") -> None:
+    await _voice_mod_action(interaction, member, action="voicemute", access_key="voicemute", reason=reason, verb="Server-muted", mute=True)
+
+
+@bot.tree.command(name="voiceunmute", description="Remove a server mute from a member.")
+@app_commands.checks.has_permissions(mute_members=True)
+@app_commands.describe(member="Member to unmute", reason="Reason")
+async def voiceunmute(interaction: discord.Interaction, member: discord.Member, reason: str | None = "No reason provided") -> None:
+    await _voice_mod_action(interaction, member, action="voiceunmute", access_key="voiceunmute", reason=reason, verb="Unmuted", mute=False)
+
+
+@bot.tree.command(name="voicedeafen", description="Server-deafen a member in voice.")
+@app_commands.checks.has_permissions(deafen_members=True)
+@app_commands.describe(member="Member to deafen", reason="Reason")
+async def voicedeafen(interaction: discord.Interaction, member: discord.Member, reason: str | None = "No reason provided") -> None:
+    await _voice_mod_action(
+        interaction, member, action="voicedeafen", access_key="voicedeafen", reason=reason, verb="Server-deafened", deafen=True
+    )
+
+
+@bot.tree.command(name="voiceundeafen", description="Remove a server deafen from a member.")
+@app_commands.checks.has_permissions(deafen_members=True)
+@app_commands.describe(member="Member to undeafen", reason="Reason")
+async def voiceundeafen(interaction: discord.Interaction, member: discord.Member, reason: str | None = "No reason provided") -> None:
+    await _voice_mod_action(
+        interaction, member, action="voiceundeafen", access_key="voiceundeafen", reason=reason, verb="Undeafened", deafen=False
+    )
+
+
+@bot.tree.command(name="modstats", description="Show moderator activity for the recent past.")
+@app_commands.describe(days="Look back this many days (1-365)")
+async def modstats(interaction: discord.Interaction, days: app_commands.Range[int, 1, 365] = 30) -> None:
+    if not await ensure_interaction_command_access(interaction, "modstats"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="modstats", reason="No guild context", success=False)
+        return
+    since = (discord.utils.utcnow() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    rows = MOD_STORE.moderator_stats(interaction.guild.id, since=since)
+    if not rows:
+        await reply_ephemeral(interaction, f"No moderation actions recorded in the last {days} day(s).")
+        await log_interaction(interaction, action="modstats", reason="no actions", success=False)
+        return
+    tally: dict[int, dict] = {}
+    for row in rows:
+        key = int(row.get("moderator_id") or 0)
+        bucket = tally.setdefault(key, {"name": row.get("moderator_name") or f"User {key}", "total": 0, "actions": {}})
+        count = int(row.get("total") or 0)
+        bucket["total"] += count
+        bucket["actions"][str(row.get("action") or "unknown")] = count
+    ordered = sorted(tally.values(), key=lambda bucket: bucket["total"], reverse=True)[:15]
+    lines = []
+    for bucket in ordered:
+        detail = ", ".join(f"{action} ×{count}" for action, count in sorted(bucket["actions"].items()))
+        lines.append(f"**{bucket['name']}** — {bucket['total']} action(s): {detail}")
+    text = f"**Moderator activity — last {days} day(s)**\n" + "\n".join(lines)
+    await _send_mod_chunks(interaction, text)
+    await log_interaction(interaction, action="modstats", reason=f"days={days} moderators={len(ordered)}", success=True)
+
+
+@bot.tree.command(name="userinfo", description="Show moderation details for a member.")
+@app_commands.describe(member="Member to inspect (defaults to you)")
+async def userinfo(interaction: discord.Interaction, member: discord.Member | None = None) -> None:
+    if not await ensure_interaction_command_access(interaction, "userinfo"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="userinfo", reason="No guild context", success=False)
+        return
+    target = member or interaction.user
+    if not isinstance(target, discord.Member):
+        await reply_ephemeral(interaction, "Specify a member to inspect.")
+        return
+    embed = discord.Embed(title=f"🔎 {target}", color=discord.Color.blurple())
+    embed.set_thumbnail(url=target.display_avatar.url)
+    embed.add_field(name="User ID", value=f"`{target.id}`", inline=True)
+    embed.add_field(
+        name="Account created",
+        value=f"{discord.utils.format_dt(target.created_at, 'D')} ({discord.utils.format_dt(target.created_at, 'R')})",
+        inline=True,
+    )
+    if target.joined_at:
+        embed.add_field(
+            name="Joined server",
+            value=f"{discord.utils.format_dt(target.joined_at, 'D')} ({discord.utils.format_dt(target.joined_at, 'R')})",
+            inline=True,
+        )
+    roles = [role.mention for role in reversed(target.roles) if not role.is_default()]
+    role_text = " ".join(roles[:20]) if roles else "None"
+    if len(roles) > 20:
+        role_text += f" (+{len(roles) - 20} more)"
+    embed.add_field(name=f"Roles ({len(roles)})", value=role_text, inline=False)
+    warnings_count = MOD_STORE.count_warnings(interaction.guild.id, target.id)
+    notes = MOD_STORE.list_notes(interaction.guild.id, target.id, limit=50)
+    embed.add_field(name="Warnings", value=str(warnings_count), inline=True)
+    embed.add_field(name="Staff notes", value=str(len(notes)), inline=True)
+    cases = MOD_STORE.list_cases(interaction.guild.id, target_id=target.id, limit=5)
+    if cases:
+        case_lines = [
+            f"`#{case.get('case_number')}` {case.get('action')} — {case.get('reason') or 'no reason'} ({case.get('created_at')})"
+            for case in cases
+        ]
+        embed.add_field(name="Recent cases", value="\n".join(case_lines)[:1020], inline=False)
+    else:
+        embed.add_field(name="Recent cases", value="None", inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=COMMAND_RESPONSES_EPHEMERAL)
+    await log_interaction(interaction, action="userinfo", target=target, success=True)
 
 
 def _mod_case_summary(case: dict) -> str:

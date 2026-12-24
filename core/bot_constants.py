@@ -217,6 +217,51 @@ COMMAND_PERMISSION_METADATA: dict[str, dict[str, str]] = {
         "description": "Remove role from member",
         "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
     },
+    "tempban": {
+        "label": "/tempban",
+        "description": "Temporarily ban a member (auto-unban)",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "banlist": {
+        "label": "/banlist",
+        "description": "List banned users",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "voicekick": {
+        "label": "/voicekick",
+        "description": "Disconnect a member from voice",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "voicemute": {
+        "label": "/voicemute",
+        "description": "Server-mute a member in voice",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "voiceunmute": {
+        "label": "/voiceunmute",
+        "description": "Remove server mute from a member",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "voicedeafen": {
+        "label": "/voicedeafen",
+        "description": "Server-deafen a member in voice",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "voiceundeafen": {
+        "label": "/voiceundeafen",
+        "description": "Remove server deafen from a member",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "modstats": {
+        "label": "/modstats",
+        "description": "Moderator activity summary",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "userinfo": {
+        "label": "/userinfo",
+        "description": "Moderation overview of a member",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
     "balance": {"label": "/balance", "description": "Cookie balance", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "daily": {"label": "/daily", "description": "Claim daily cookies", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "gift": {"label": "/gift", "description": "Gift cookies to a user", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
