@@ -1,5 +1,26 @@
 # Changelog
 
+## moderation-round-2-2026-12-24
+
+### Added
+- `/tempban` — temporary bans (`30m`, `12h`, `7d`, `2w`, up to 365 days) with a
+  persisted expiry and a sweeper that unbans automatically and logs an `unban`
+  case. Manual `/ban` replaces an active temp ban; `/unban` cancels it.
+- `/banlist` — lists banned users with reasons; active temp bans show their expiry.
+- `/voicekick`, `/voicemute`, `/voiceunmute`, `/voicedeafen`, `/voiceundeafen` —
+  voice moderation, each recording a moderation case.
+- `/modstats` — moderator activity over the last N days, grouped by moderator and action.
+- `/userinfo` — moderation snapshot of a member: account age, join date, roles,
+  warnings, staff notes and recent cases.
+
+### Changed
+- `/purge` now accepts optional filters: `member`, `contains`, `bots_only`. Without
+  filters it behaves exactly as before.
+
+### Schema
+- New table `mod_temp_bans` (guild, user, reason, moderator, case, expires_at, status, resolution).
+- `CASE_ACTIONS` extended with `tempban` and the voice actions.
+
 ## units-2026-12-08
 
 ### Added
