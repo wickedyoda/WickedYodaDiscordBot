@@ -82,7 +82,7 @@ def test_moderation_page_renders_new_sections(tmp_path, monkeypatch) -> None:
         duration_minutes=60,
     )
     store.create_case(
-        guild_id=123, action="kick", target_id=43, target_name="Bob", moderator_id=7, moderator_name="mod@example.com", reason="rule 1"
+        guild_id=123, action="kick", target_id=43, target_name="Bob", moderator_id=7, moderator_name="DiscordMod", reason="rule 1"
     )
     store.add_temp_ban(
         guild_id=123,
@@ -107,6 +107,8 @@ def test_moderation_page_renders_new_sections(tmp_path, monkeypatch) -> None:
     assert b"Voice Moderation" in data
     assert b"Moderator Activity" in data
     assert b"kick" in data
+    assert "tempban ×1".encode() in data
+    assert b"DiscordMod" in data
     assert b"Recent Cases" in data
     assert b"View all cases" in data
     assert b"banned#0001" in data

@@ -5317,12 +5317,14 @@ def create_app(
             guild_int = int(selected_guild_id)
             temp_bans = store.list_temp_bans(guild_int, active_only=True, limit=100)
             recent_cutoff = (datetime.now(UTC) - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
-            grouped: dict[int, dict] = {}
+            grouped: dict[tuple[int, str], dict] = {}
             for row in store.moderator_stats(guild_int, since=recent_cutoff):
-                key = int(row.get("moderator_id") or 0)
+                moderator_id = int(row.get("moderator_id") or 0)
+                moderator_name = str(row.get("moderator_name") or "")
+                key = (moderator_id, moderator_name)
                 bucket = grouped.setdefault(
                     key,
-                    {"name": row.get("moderator_name") or f"User {key}", "total": 0, "breakdown": {}},
+                    {"name": moderator_name or f"User {moderator_id}", "total": 0, "breakdown": {}},
                 )
                 count = int(row.get("total") or 0)
                 bucket["total"] += count

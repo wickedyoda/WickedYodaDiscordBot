@@ -9215,10 +9215,15 @@ async def modstats(interaction: discord.Interaction, days: app_commands.Range[in
         await reply_ephemeral(interaction, f"No moderation actions recorded in the last {days} day(s).")
         await log_interaction(interaction, action="modstats", reason="no actions", success=False)
         return
-    tally: dict[int, dict] = {}
+    tally: dict[tuple[int, str], dict] = {}
     for row in rows:
-        key = int(row.get("moderator_id") or 0)
-        bucket = tally.setdefault(key, {"name": row.get("moderator_name") or f"User {key}", "total": 0, "actions": {}})
+        moderator_id = int(row.get("moderator_id") or 0)
+        moderator_name = str(row.get("moderator_name") or "")
+        key = (moderator_id, moderator_name)
+        bucket = tally.setdefault(
+            key,
+            {"name": moderator_name or f"User {moderator_id}", "total": 0, "actions": {}},
+        )
         count = int(row.get("total") or 0)
         bucket["total"] += count
         bucket["actions"][str(row.get("action") or "unknown")] = count

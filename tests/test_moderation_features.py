@@ -99,13 +99,15 @@ def test_moderator_stats_groups_by_moderator_and_action(tmp_path) -> None:
     store.create_case(guild_id=1, action="kick", moderator_id=7, moderator_name="alice", target_id=1)
     store.create_case(guild_id=1, action="ban", moderator_id=7, moderator_name="alice", target_id=2)
     store.create_case(guild_id=1, action="warn", moderator_id=8, moderator_name="bob", target_id=3)
-    store.create_case(guild_id=1, action="automod", moderator_name="automod", target_id=4)  # no id → excluded
+    store.create_case(guild_id=1, action="automod", moderator_name="automod", target_id=4)  # no id, has a name
+    store.create_case(guild_id=1, action="note", target_id=5)  # no id and no name → excluded
 
     rows = store.moderator_stats(1)
     by_key = {(row["moderator_id"], row["action"]): row["total"] for row in rows}
     assert by_key[(7, "kick")] == 1
     assert by_key[(7, "ban")] == 1
     assert by_key[(8, "warn")] == 1
+    assert by_key[(0, "automod")] == 1  # web/system actions without a Discord id stay in the tally
     assert all(row["moderator_id"] is not None for row in rows)
 
 
