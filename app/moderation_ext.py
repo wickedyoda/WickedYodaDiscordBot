@@ -977,15 +977,18 @@ class ModerationStore:
 
     # ------------------------------------------------------ moderator stats
     def moderator_stats(self, guild_id: int, *, since: str | None = None) -> list[dict]:
-        clauses = ["guild_id = ?", "moderator_id IS NOT NULL"]
+        # Web-admin actions have no Discord id, only an email in moderator_name;
+        # keep them in the tally (id 0) as long as something identifies the actor.
+        clauses = ["guild_id = ?", "(moderator_id IS NOT NULL OR COALESCE(moderator_name, '') != '')"]
         params: list[Any] = [int(guild_id)]
         if since:
             clauses.append("created_at >= ?")
             params.append(str(since))
         query = (
-            "SELECT moderator_id, moderator_name, action, COUNT(*) AS total FROM mod_cases WHERE "
+            "SELECT COALESCE(moderator_id, 0) AS moderator_id, moderator_name, action, COUNT(*) AS total"
+            " FROM mod_cases WHERE "
             + " AND ".join(clauses)
-            + " GROUP BY moderator_id, action ORDER BY moderator_id, action"
+            + " GROUP BY moderator_id, moderator_name, action ORDER BY moderator_name, action"
         )
         with self._lock, self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
