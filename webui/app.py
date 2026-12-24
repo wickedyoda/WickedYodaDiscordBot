@@ -2053,6 +2053,10 @@ def create_app(
     ban_member: Callable[[str, int, int, str, int], dict] | None = None,
     timeout_member: Callable[[str, int, int, int, str], dict] | None = None,
     untimeout_member: Callable[[str, int, int, str], dict] | None = None,
+    tempban_member: Callable[[str, int, int, str, str], dict] | None = None,
+    lift_tempban: Callable[[str, int, int], dict] | None = None,
+    voice_action: Callable[[str, int, int, str, str], dict] | None = None,
+    list_bans: Callable[[int, int], dict] | None = None,
     leave_guild: Callable[[str, int], dict] | None = None,
     request_restart: Callable[[str], dict] | None = None,
     resolve_youtube_subscription: Callable[[str], dict] | None = None,
@@ -2545,6 +2549,38 @@ def create_app(
             return untimeout_member(actor, guild_id, member_id, reason)
         except Exception as exc:
             return {"ok": False, "error": f"Untimeout member callback failed: {exc}"}
+
+    def _call_tempban_member(actor: str, guild_id: int, member_id: int, duration: str, reason: str) -> dict:
+        if not callable(tempban_member):
+            return {"ok": False, "error": "Temporary ban callback not configured."}
+        try:
+            return tempban_member(actor, guild_id, member_id, duration, reason)
+        except Exception as exc:
+            return {"ok": False, "error": f"Temporary ban callback failed: {exc}"}
+
+    def _call_lift_tempban(actor: str, guild_id: int, user_id: int) -> dict:
+        if not callable(lift_tempban):
+            return {"ok": False, "error": "Lift temporary ban callback not configured."}
+        try:
+            return lift_tempban(actor, guild_id, user_id)
+        except Exception as exc:
+            return {"ok": False, "error": f"Lift temporary ban callback failed: {exc}"}
+
+    def _call_voice_action(actor: str, guild_id: int, member_id: int, action: str, reason: str) -> dict:
+        if not callable(voice_action):
+            return {"ok": False, "error": "Voice moderation callback not configured."}
+        try:
+            return voice_action(actor, guild_id, member_id, action, reason)
+        except Exception as exc:
+            return {"ok": False, "error": f"Voice moderation callback failed: {exc}"}
+
+    def _call_list_bans(guild_id: int, limit: int) -> dict:
+        if not callable(list_bans):
+            return {"ok": False, "error": "Ban list callback not configured."}
+        try:
+            return list_bans(guild_id, limit)
+        except Exception as exc:
+            return {"ok": False, "error": f"Ban list callback failed: {exc}"}
 
     def _call_get_command_permissions(guild_id: int | None) -> dict:
         if not callable(get_command_permissions):
@@ -3633,6 +3669,87 @@ def create_app(
         else:
             flash(
                 str(result.get("error", "Failed to remove timeout.")) if isinstance(result, dict) else "Failed to remove timeout.",
+                "danger",
+            )
+        return redirect(url_for("moderation", guild_id=raw_guild_id))
+
+    @app.post("/admin/moderation/tempban")
+    @login_required
+    def tempban_guild_member_route():
+        if not _current_user_can_manage_guild():
+            return _reject_read_only_write("moderation")
+        raw_guild_id = request.form.get("guild_id", "").strip()
+        raw_member_id = request.form.get("member_id", "").strip()
+        duration = request.form.get("duration", "").strip()
+        reason = request.form.get("reason", "").strip() or "Web admin temporary ban request"
+        if not raw_guild_id.isdigit() or not raw_member_id.isdigit() or not duration:
+            flash("Select a valid guild and member and give a duration such as 30m, 12h or 7d.", "danger")
+            return redirect(url_for("moderation"))
+        result = _call_tempban_member(
+            str(session.get("user", "")),
+            int(raw_guild_id),
+            int(raw_member_id),
+            duration,
+            reason,
+        )
+        if isinstance(result, dict) and result.get("ok"):
+            flash(str(result.get("message", "Member temporarily banned.")), "success")
+        else:
+            flash(
+                str(result.get("error", "Failed to temporarily ban member."))
+                if isinstance(result, dict)
+                else "Failed to temporarily ban member.",
+                "danger",
+            )
+        return redirect(url_for("moderation", guild_id=raw_guild_id))
+
+    @app.post("/admin/moderation/tempban/lift")
+    @login_required
+    def lift_tempban_route():
+        if not _current_user_can_manage_guild():
+            return _reject_read_only_write("moderation")
+        raw_guild_id = request.form.get("guild_id", "").strip()
+        raw_user_id = request.form.get("user_id", "").strip()
+        if not raw_guild_id.isdigit() or not raw_user_id.isdigit():
+            flash("Select a valid guild and user.", "danger")
+            return redirect(url_for("moderation"))
+        result = _call_lift_tempban(str(session.get("user", "")), int(raw_guild_id), int(raw_user_id))
+        if isinstance(result, dict) and result.get("ok"):
+            flash(str(result.get("message", "Temporary ban lifted.")), "success")
+        else:
+            flash(
+                str(result.get("error", "Failed to lift temporary ban.")) if isinstance(result, dict) else "Failed to lift temporary ban.",
+                "danger",
+            )
+        return redirect(url_for("moderation", guild_id=raw_guild_id))
+
+    @app.post("/admin/moderation/voice")
+    @login_required
+    def voice_moderation_route():
+        if not _current_user_can_manage_guild():
+            return _reject_read_only_write("moderation")
+        raw_guild_id = request.form.get("guild_id", "").strip()
+        raw_member_id = request.form.get("member_id", "").strip()
+        action = request.form.get("action", "").strip().lower()
+        reason = request.form.get("reason", "").strip() or "Web admin voice moderation request"
+        allowed_actions = {"voicekick", "voicemute", "voiceunmute", "voicedeafen", "voiceundeafen"}
+        if not raw_guild_id.isdigit() or not raw_member_id.isdigit() or action not in allowed_actions:
+            flash("Select a valid guild, member and voice action.", "danger")
+            return redirect(url_for("moderation"))
+        result = _call_voice_action(
+            str(session.get("user", "")),
+            int(raw_guild_id),
+            int(raw_member_id),
+            action,
+            reason,
+        )
+        if isinstance(result, dict) and result.get("ok"):
+            flash(str(result.get("message", "Voice moderation applied.")), "success")
+        else:
+            flash(
+                str(result.get("error", "Failed to apply voice moderation."))
+                if isinstance(result, dict)
+                else "Failed to apply voice moderation.",
                 "danger",
             )
         return redirect(url_for("moderation", guild_id=raw_guild_id))
@@ -5190,6 +5307,40 @@ def create_app(
                         "username": member_username or member_name,
                     }
                 )
+        temp_bans: list[dict] = []
+        moderator_stats: list[dict] = []
+        moderation_recent_cases: list[dict] = []
+        bans: list[dict] = []
+        bans_error = ""
+        if selected_guild_id is not None:
+            store = get_moderation_store(db_path)
+            guild_int = int(selected_guild_id)
+            temp_bans = store.list_temp_bans(guild_int, active_only=True, limit=100)
+            recent_cutoff = (datetime.now(UTC) - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+            grouped: dict[int, dict] = {}
+            for row in store.moderator_stats(guild_int, since=recent_cutoff):
+                key = int(row.get("moderator_id") or 0)
+                bucket = grouped.setdefault(
+                    key,
+                    {"name": row.get("moderator_name") or f"User {key}", "total": 0, "breakdown": {}},
+                )
+                count = int(row.get("total") or 0)
+                bucket["total"] += count
+                bucket["breakdown"][str(row.get("action") or "unknown")] = count
+            moderator_stats = [
+                {
+                    "name": bucket["name"],
+                    "total": bucket["total"],
+                    "breakdown": ", ".join(f"{action} ×{count}" for action, count in sorted(bucket["breakdown"].items())),
+                }
+                for bucket in sorted(grouped.values(), key=lambda item: item["total"], reverse=True)[:15]
+            ]
+            moderation_recent_cases = store.list_cases(guild_int, limit=10)
+            bans_result = _call_list_bans(guild_int, 50)
+            if isinstance(bans_result, dict) and bans_result.get("ok"):
+                bans = bans_result.get("bans") or []
+            elif isinstance(bans_result, dict):
+                bans_error = str(bans_result.get("error") or "Could not load the ban list.")
         return _render_page(
             "moderation",
             "Moderation",
@@ -5201,6 +5352,18 @@ def create_app(
             guild_member_options=member_options,
             guild_members=visible_members,
             members_intent_enabled=members_intent_enabled,
+            temp_bans=temp_bans,
+            moderator_stats=moderator_stats,
+            moderation_recent_cases=moderation_recent_cases,
+            bans=bans,
+            bans_error=bans_error,
+            voice_action_options=[
+                {"value": "voicekick", "label": "Disconnect from voice"},
+                {"value": "voicemute", "label": "Server mute"},
+                {"value": "voiceunmute", "label": "Remove server mute"},
+                {"value": "voicedeafen", "label": "Server deafen"},
+                {"value": "voiceundeafen", "label": "Remove server deafen"},
+            ],
         )
 
     @app.get("/admin/moderation/cases")
@@ -5932,6 +6095,10 @@ def start_web_admin(
     ban_member: Callable[[str, int, int, str, int], dict] | None = None,
     timeout_member: Callable[[str, int, int, int, str], dict] | None = None,
     untimeout_member: Callable[[str, int, int, str], dict] | None = None,
+    tempban_member: Callable[[str, int, int, str, str], dict] | None = None,
+    lift_tempban: Callable[[str, int, int], dict] | None = None,
+    voice_action: Callable[[str, int, int, str, str], dict] | None = None,
+    list_bans: Callable[[int, int], dict] | None = None,
     leave_guild: Callable[[str, int], dict] | None = None,
     request_restart: Callable[[str], dict] | None = None,
     resolve_youtube_subscription: Callable[[str], dict] | None = None,
@@ -5978,6 +6145,10 @@ def start_web_admin(
         ban_member=ban_member,
         timeout_member=timeout_member,
         untimeout_member=untimeout_member,
+        tempban_member=tempban_member,
+        lift_tempban=lift_tempban,
+        voice_action=voice_action,
+        list_bans=list_bans,
         leave_guild=leave_guild,
         request_restart=request_restart,
         resolve_youtube_subscription=resolve_youtube_subscription,

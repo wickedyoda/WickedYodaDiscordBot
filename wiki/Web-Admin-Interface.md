@@ -43,6 +43,9 @@ The web admin is served by `web_admin.py`/`webui/app.py` and is mobile-friendly.
 - Actions: `/admin/actions`
 - Random user: `/admin/random-user`
 - Member activity: `/admin/member-activity`
+- Moderation: `/admin/moderation`
+- Moderation cases: `/admin/moderation/cases`
+- Moderation cases export: `/admin/moderation/cases/export`
 - Reddit feeds: `/admin/reddit`
 - WordPress feeds: `/admin/wordpress`
 - LinkedIn feeds: `/admin/linkedin`
@@ -73,6 +76,31 @@ The web GUI includes a guild-scoped member activity view at `/admin/member-activ
 - Supports optional filtering by Discord role
 - Exposes ZIP export for the selected guild and role filter
 - Uses internally tracked message activity stored in SQLite
+
+## Moderation
+
+The moderation console lives at `/admin/moderation` and is guild-scoped to the
+selected server.
+
+- **Filter settings** — legacy banned-word filter, warning window, threshold,
+  action (timeout or warn only) and timeout duration.
+- **Member actions** — kick, ban (with 0-7 days of message history), timeout,
+  remove timeout.
+- **Temporary bans** — `POST /admin/moderation/tempban` (member, duration such
+  as `30m`, `12h`, `7d`, `2w`, reason) and an active temp-ban table with a
+  **Lift** button (`POST /admin/moderation/tempban/lift`). Bans are recorded in
+  `mod_temp_bans` and lifted automatically by the bot's sweeper.
+- **Voice moderation** — `POST /admin/moderation/voice` with member and action
+  (`voicekick`, `voicemute`, `voiceunmute`, `voicedeafen`, `voiceundeafen`).
+- **Moderator activity** — actions per moderator over the last 30 days.
+- **Recent cases** — latest 10 `mod_cases` rows with links to
+  `/admin/moderation/cases` (filters, open reports and appeals) and CSV export.
+- **Bans** — current Discord bans (up to 50) from the bot's guild cache.
+
+Every write route requires guild-management permission (`can_manage_guild`);
+read-only accounts see the page with the forms disabled. Server-side actions run
+through `core/web_moderation.py` callbacks on the bot loop, and each action is
+recorded in the action history (audit) and moderation cases.
 
 ## Public Status
 

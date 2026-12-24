@@ -1,5 +1,21 @@
 # Changelog
 
+## moderation-webgui-2026-12-24
+
+### Added
+- Web admin moderation console now covers the new moderation features:
+  - **Temporary bans**: create form (`/admin/moderation/tempban`), active temp
+    ban table from `mod_temp_bans`, and a **Lift** button
+    (`/admin/moderation/tempban/lift`).
+  - **Voice moderation** form (`/admin/moderation/voice`): disconnect,
+    server-mute/unmute, server-deafen/undeafen.
+  - **Moderator activity** table (last 30 days) and **Recent cases** table with
+    links to the full cases page and CSV export.
+  - **Bans** table (current Discord bans, up to 50) for the selected guild.
+- `core/web_moderation.py`: `run_web_tempban_member`, `run_web_lift_tempban`,
+  `run_web_voice_action`, `run_web_list_bans`; `configure_web_moderation` takes
+  the moderation store.
+
 ## moderation-round-2-2026-12-24
 
 ### Added

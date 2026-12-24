@@ -3634,6 +3634,225 @@ PAGE_TEMPLATE = """
       </details>
       <details class="collapsible-card mb-3">
         <summary>
+          <span>Temporary Bans</span>
+          <span class="text-secondary small">Ban for a set time — lifted automatically when it expires</span>
+        </summary>
+        <div class="collapsible-card-body">
+          {% if guild_member_options %}
+          <form method="post" action="{{ url_for('tempban_guild_member_route') }}" class="row g-2 align-items-end mb-3" onsubmit="return confirm('Temporarily ban the selected member in {{ selected_guild_name|escape }}?');">
+            <input type="hidden" name="guild_id" value="{{ selected_guild_id }}">
+            <div class="col-12 col-md-4">
+              <label class="form-label small" for="moderation-tempban-member">Member</label>
+              <select class="form-select form-select-sm" id="moderation-tempban-member" name="member_id" required>
+                <option value="">Select a member</option>
+                {% for option in guild_member_options %}
+                <option value="{{ option.value }}">{{ option.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label small" for="moderation-tempban-duration">Duration</label>
+              <input class="form-control form-control-sm" id="moderation-tempban-duration" name="duration" type="text" value="7d" placeholder="7d" maxlength="24" required>
+              <div class="form-text">30m, 12h, 7d, 2w</div>
+            </div>
+            <div class="col-6 col-md-4">
+              <label class="form-label small" for="moderation-tempban-reason">Reason</label>
+              <input class="form-control form-control-sm" id="moderation-tempban-reason" name="reason" type="text" maxlength="256" placeholder="Web admin temporary ban">
+            </div>
+            <div class="col-12 col-md-2">
+              <button class="btn btn-outline-danger btn-sm w-100" type="submit" {% if not can_manage_guild %}disabled{% endif %}>Temp Ban</button>
+            </div>
+          </form>
+          {% else %}
+          <p class="text-secondary small mb-3">No selectable members are available in this guild context.</p>
+          {% endif %}
+          {% if temp_bans %}
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">User</th>
+                  <th scope="col" class="d-none d-md-table-cell">Reason</th>
+                  <th scope="col" class="d-none d-md-table-cell">By</th>
+                  <th scope="col">Expires (UTC)</th>
+                  <th scope="col" class="d-none d-md-table-cell">Case</th>
+                  <th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for ban in temp_bans %}
+                <tr>
+                  <td>{{ ban.user_name or ban.user_id }} <span class="text-secondary small">({{ ban.user_id }})</span></td>
+                  <td class="d-none d-md-table-cell">{{ ban.reason or '—' }}</td>
+                  <td class="d-none d-md-table-cell text-secondary small">{{ ban.moderator_name or '—' }}</td>
+                  <td class="text-secondary small">{{ ban.expires_at }}</td>
+                  <td class="d-none d-md-table-cell">#{{ ban.case_number or '—' }}</td>
+                  <td class="text-end">
+                    <form method="post" action="{{ url_for('lift_tempban_route') }}" class="d-inline" onsubmit="return confirm('Lift this temporary ban now?');">
+                      <input type="hidden" name="guild_id" value="{{ selected_guild_id }}">
+                      <input type="hidden" name="user_id" value="{{ ban.user_id }}">
+                      <button class="btn btn-outline-secondary btn-sm" type="submit" {% if not can_manage_guild %}disabled{% endif %}>Lift</button>
+                    </form>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-secondary small mb-0">No active temporary bans.</p>
+          {% endif %}
+        </div>
+      </details>
+      <details class="collapsible-card mb-3">
+        <summary>
+          <span>Voice Moderation</span>
+          <span class="text-secondary small">Disconnect, server-mute, or server-deafen a member in voice</span>
+        </summary>
+        <div class="collapsible-card-body">
+          {% if guild_member_options %}
+          <form method="post" action="{{ url_for('voice_moderation_route') }}" class="row g-2 align-items-end" onsubmit="return confirm('Apply this voice moderation action in {{ selected_guild_name|escape }}?');">
+            <input type="hidden" name="guild_id" value="{{ selected_guild_id }}">
+            <div class="col-12 col-md-4">
+              <label class="form-label small" for="moderation-voice-member">Member</label>
+              <select class="form-select form-select-sm" id="moderation-voice-member" name="member_id" required>
+                <option value="">Select a member</option>
+                {% for option in guild_member_options %}
+                <option value="{{ option.value }}">{{ option.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small" for="moderation-voice-action">Action</label>
+              <select class="form-select form-select-sm" id="moderation-voice-action" name="action" required>
+                {% for option in voice_action_options %}
+                <option value="{{ option.value }}">{{ option.label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-md-3">
+              <label class="form-label small" for="moderation-voice-reason">Reason</label>
+              <input class="form-control form-control-sm" id="moderation-voice-reason" name="reason" type="text" maxlength="256" placeholder="Web admin voice action">
+            </div>
+            <div class="col-12 col-md-2">
+              <button class="btn btn-outline-danger btn-sm w-100" type="submit" {% if not can_manage_guild %}disabled{% endif %}>Apply</button>
+            </div>
+          </form>
+          {% else %}
+          <p class="text-secondary small mb-0">No selectable members are available in this guild context.</p>
+          {% endif %}
+        </div>
+      </details>
+      <details class="collapsible-card mb-3">
+        <summary>
+          <span>Moderator Activity</span>
+          <span class="text-secondary small">Recorded actions in the last 30 days</span>
+        </summary>
+        <div class="collapsible-card-body">
+          {% if moderator_stats %}
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">Moderator</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Breakdown</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for stat in moderator_stats %}
+                <tr>
+                  <td>{{ stat.name }}</td>
+                  <td>{{ stat.total }}</td>
+                  <td class="text-secondary small">{{ stat.breakdown }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-secondary small mb-0">No moderation actions recorded in the last 30 days.</p>
+          {% endif %}
+        </div>
+      </details>
+      <details class="collapsible-card mb-3">
+        <summary>
+          <span>Recent Cases</span>
+          <span class="text-secondary small">Latest 10 moderation cases</span>
+        </summary>
+        <div class="collapsible-card-body">
+          {% if moderation_recent_cases %}
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Target</th>
+                  <th scope="col" class="d-none d-md-table-cell">Moderator</th>
+                  <th scope="col" class="d-none d-md-table-cell">Reason</th>
+                  <th scope="col" class="d-none d-lg-table-cell">When (UTC)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for case in moderation_recent_cases %}
+                <tr>
+                  <td>{{ case.case_number }}</td>
+                  <td><span class="badge text-bg-secondary">{{ case.action }}</span></td>
+                  <td>{{ case.target_name or case.target_id }}</td>
+                  <td class="d-none d-md-table-cell text-secondary small">{{ case.moderator_name or '—' }}</td>
+                  <td class="d-none d-md-table-cell">{{ case.reason or '—' }}</td>
+                  <td class="d-none d-lg-table-cell text-secondary small">{{ case.created_at }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-secondary small mb-0">No moderation cases recorded yet.</p>
+          {% endif %}
+          <div class="mt-2 d-flex gap-2">
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('moderation_cases') }}">View all cases</a>
+            <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('moderation_cases_export') }}">Export CSV</a>
+          </div>
+        </div>
+      </details>
+      <details class="collapsible-card mb-3">
+        <summary>
+          <span>Bans</span>
+          <span class="text-secondary small">Current Discord bans (up to 50)</span>
+        </summary>
+        <div class="collapsible-card-body">
+          {% if bans_error %}
+          <p class="text-danger small mb-0">{{ bans_error }}</p>
+          {% elif bans %}
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">User</th>
+                  <th scope="col">ID</th>
+                  <th scope="col">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for ban in bans %}
+                <tr>
+                  <td>{{ ban.name }}</td>
+                  <td class="text-secondary small">{{ ban.id }}</td>
+                  <td>{{ ban.reason or '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-secondary small mb-0">No bans recorded.</p>
+          {% endif %}
+        </div>
+      </details>
+      <details class="collapsible-card mb-3">
+        <summary>
           <span>Visible Members</span>
           <span class="text-secondary small">Search and browse members visible to this guild context</span>
         </summary>
