@@ -107,8 +107,12 @@ from core.web_moderation import (
     run_web_ban_member,
     run_web_kick_member,
     run_web_leave_guild,
+    run_web_lift_tempban,
+    run_web_list_bans,
+    run_web_tempban_member,
     run_web_timeout_member,
     run_web_untimeout_member,
+    run_web_voice_action,
     validate_manageable_role,
     validate_moderation_target,
 )
@@ -5783,6 +5787,10 @@ class ModerationBot(commands.Bot):
                 ban_member=run_web_ban_member,
                 timeout_member=run_web_timeout_member,
                 untimeout_member=run_web_untimeout_member,
+                tempban_member=run_web_tempban_member,
+                lift_tempban=run_web_lift_tempban,
+                voice_action=run_web_voice_action,
+                list_bans=run_web_list_bans,
                 leave_guild=run_web_leave_guild,
                 request_restart=run_web_request_restart,
                 resolve_youtube_subscription=lambda source_url: resolve_youtube_subscription_seed(source_url),
@@ -5841,6 +5849,10 @@ class ModerationBot(commands.Bot):
                         ban_member=run_web_ban_member,
                         timeout_member=run_web_timeout_member,
                         untimeout_member=run_web_untimeout_member,
+                        tempban_member=run_web_tempban_member,
+                        lift_tempban=run_web_lift_tempban,
+                        voice_action=run_web_voice_action,
+                        list_bans=run_web_list_bans,
                         leave_guild=run_web_leave_guild,
                         request_restart=run_web_request_restart,
                         resolve_youtube_subscription=lambda source_url: resolve_youtube_subscription_seed(source_url),
@@ -7037,7 +7049,12 @@ def record_action_safe(
         logger.exception("Failed to persist action log: %s", exc)
 
 
-configure_web_moderation(bot=bot, logger=logger, record_action_safe=record_action_safe)
+configure_web_moderation(
+    bot=bot,
+    logger=logger,
+    record_action_safe=record_action_safe,
+    moderation_store=MOD_STORE,
+)
 
 
 def parse_stored_datetime(raw_value: object) -> datetime | None:
