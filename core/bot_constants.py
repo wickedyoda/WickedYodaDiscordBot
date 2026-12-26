@@ -131,6 +131,21 @@ COMMAND_PERMISSION_METADATA: dict[str, dict[str, str]] = {
         "description": "Remove a birthday",
         "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
     },
+    "reminder_add": {
+        "label": "/reminder add",
+        "description": "Set a personal reminder",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "reminder_list": {
+        "label": "/reminder list",
+        "description": "List your active reminders",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "reminder_cancel": {
+        "label": "/reminder cancel",
+        "description": "Cancel one of your reminders",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
     "shorten": {"label": "/shorten", "description": "Create short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "expand": {"label": "/expand", "description": "Expand short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "uptime": {"label": "/uptime", "description": "Uptime monitor summary", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},

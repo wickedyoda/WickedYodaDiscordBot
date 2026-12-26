@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added persistent `/reminder add`, `/reminder list`, and `/reminder cancel` commands with relative delays, optional channel/DM delivery, daily/weekly repetition, SQLite persistence, restart-safe scheduling, and per-user limits.
+
 ## moderation-webgui-2026-12-24
 
 ### Added
