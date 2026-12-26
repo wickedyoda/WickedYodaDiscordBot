@@ -562,6 +562,27 @@ left alone.
   - Reply visibility follows `COMMAND_RESPONSES_EPHEMERAL`
   - Logs success/failure to configured guild log channel (or global `Bot_Log_Channel` fallback) and SQLite action history
 
+## `/reminder add`
+
+Set a personal reminder. The reminder is stored in SQLite and survives restarts.
+
+- `text` — what to remind you about (up to 400 characters)
+- `when` — relative time such as `10m`, `2h`, `3d`, `1w`, or `1d 12h`
+- `channel` — optional channel for delivery; if omitted, the bot sends a DM
+- `repeat` — `Once`, `Daily`, or `Weekly`
+- Minimum delay: 30 seconds; maximum: 365 days; maximum 25 active reminders per user
+
+Examples: `/reminder add text:Call the dentist when:2h`, `/reminder add text:Team standup when:1d repeat:Daily`.
+
+## `/reminder list`
+
+List your active reminders in the current server, including IDs, relative due times,
+delivery destination, and repeat schedule.
+
+## `/reminder cancel`
+
+Cancel one of your active reminders by its ID from `/reminder list`.
+
 ## Tags
 
 ## `/tags`

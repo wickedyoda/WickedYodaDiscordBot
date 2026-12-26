@@ -73,6 +73,27 @@ from app.reaction_roles import (
     set_reaction_role_mapping_status,
 )
 from app.reaction_roles_schema import ensure_reaction_roles_schema_locked
+from app.reminders import (
+    MAX_ACTIVE_PER_USER as REMINDER_MAX_ACTIVE,
+)
+from app.reminders import (
+    MAX_DURATION_SECONDS as REMINDER_MAX_SECONDS,
+)
+from app.reminders import (
+    MIN_DURATION_SECONDS as REMINDER_MIN_SECONDS,
+)
+from app.reminders import (
+    ReminderStore,
+)
+from app.reminders import (
+    iso_at as reminder_iso_at,
+)
+from app.reminders import (
+    parse_iso as parse_reminder_iso,
+)
+from app.reminders import (
+    utc_now as reminder_utc_now,
+)
 from app.translation import TranslationStore, get_lang_for_flag
 from app.units import conversion_note, convert_query
 from core.bot_constants import (
@@ -4107,6 +4128,7 @@ MOD_STORE = ModerationStore(ACTION_DB_PATH)
 COOKIE_STORE = CookieStore(ACTION_DB_PATH)
 ACHIEVEMENT_STORE = AchievementStore(ACTION_DB_PATH)
 TRANSLATION_STORE = TranslationStore(ACTION_DB_PATH)
+REMINDER_STORE = ReminderStore(ACTION_DB_PATH)
 
 
 async def resolve_member_activity_members_async(guild_id: int, user_ids: list[int]) -> dict[int, discord.Member]:
@@ -5728,6 +5750,7 @@ class ModerationBot(commands.Bot):
         self.web_tls_thread: threading.Thread | None = None
         self.youtube_monitor_task: asyncio.Task | None = None
         self.tempban_task: asyncio.Task | None = None
+        self.reminder_task: asyncio.Task | None = None
         self.member_activity_backfill_task: asyncio.Task | None = None
         self.web_channel_options: list[dict] = []
         self.web_role_options: list[dict] = []
@@ -5879,6 +5902,8 @@ class ModerationBot(commands.Bot):
             self.youtube_monitor_task = self.loop.create_task(self.youtube_monitor_loop(), name="youtube-monitor")
         if self.tempban_task is None or self.tempban_task.done():
             self.tempban_task = self.loop.create_task(self.tempban_sweeper_loop(), name="tempban-sweeper")
+        if self.reminder_task is None or self.reminder_task.done():
+            self.reminder_task = self.loop.create_task(self.reminder_loop(), name="reminder-loop")
 
     async def tempban_sweeper_loop(self) -> None:
         """Lift temporary bans whose expiry has passed; one pass per minute."""
@@ -5922,6 +5947,44 @@ class ModerationBot(commands.Bot):
             except Exception:
                 logger.exception("Temporary ban sweeper failed")
             await asyncio.sleep(60)
+
+    async def reminder_loop(self) -> None:
+        """Fire reminders whose time has come; one pass every 30 seconds."""
+        await self.wait_until_ready()
+        logger.info("Reminder loop started.")
+        while not self.is_closed():
+            try:
+                for entry in REMINDER_STORE.due():
+                    await self._deliver_reminder(entry)
+            except Exception:
+                logger.exception("Reminder loop failed")
+            await asyncio.sleep(30)
+
+    async def _deliver_reminder(self, entry: dict) -> None:
+        reminder_id = int(entry["id"])
+        user_id = int(entry["user_id"])
+        text = str(entry.get("text") or "")
+        line = f"⏰ **Reminder:** {text}"
+        delivered = False
+        channel_id = entry.get("channel_id")
+        if channel_id:
+            channel = self.get_channel(int(channel_id))
+            if isinstance(channel, discord.TextChannel):
+                try:
+                    await channel.send(f"<@{user_id}> {line}", allowed_mentions=discord.AllowedMentions(users=True))
+                    delivered = True
+                except (discord.Forbidden, discord.HTTPException):
+                    logger.info("Reminder %s: cannot post in channel %s, trying DM", reminder_id, channel_id)
+        if not delivered:
+            try:
+                user = self.get_user(user_id) or await self.fetch_user(user_id)
+                await user.send(line)
+                delivered = True
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                logger.info("Reminder %s could not be delivered to user %s: %s", reminder_id, user_id, exc)
+        REMINDER_STORE.mark_fired(reminder_id, delivered=delivered)
+        if delivered:
+            logger.info("Delivered reminder %s to user %s", reminder_id, user_id)
 
     async def on_ready(self) -> None:
         logger.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "n/a")
@@ -8175,6 +8238,143 @@ async def birthday_remove(interaction: discord.Interaction) -> None:
     await log_interaction(interaction, action="birthday_remove", success=True)
 
 
+reminder_group = app_commands.Group(name="reminder", description="Personal reminders.")
+
+REMINDER_REPEAT_CHOICES = [
+    app_commands.Choice(name="Once", value="none"),
+    app_commands.Choice(name="Daily", value="daily"),
+    app_commands.Choice(name="Weekly", value="weekly"),
+]
+
+
+@reminder_group.command(name="add", description="Set a reminder for later.")
+@app_commands.describe(
+    text="What to remind you about",
+    when="When: 10m, 2h, 3d, 1w, 1d 12h",
+    channel="Channel to post in; leave empty to send a direct message",
+    repeat="Repeat schedule (default: once)",
+)
+@app_commands.choices(repeat=REMINDER_REPEAT_CHOICES)
+async def reminder_add(
+    interaction: discord.Interaction,
+    text: str,
+    when: str,
+    channel: discord.TextChannel | None = None,
+    repeat: app_commands.Choice[str] | None = None,
+) -> None:
+    if not await ensure_interaction_command_access(interaction, "reminder_add"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="reminder_add", reason="no guild context", success=False)
+        return
+    body = text.strip()
+    if not body:
+        await reply_ephemeral(interaction, "Give the reminder something to say.")
+        await log_interaction(interaction, action="reminder_add", reason="empty text", success=False)
+        return
+    if len(body) > 400:
+        await reply_ephemeral(interaction, "Keep the reminder text under 400 characters.")
+        await log_interaction(interaction, action="reminder_add", reason="text too long", success=False)
+        return
+    seconds = parse_duration(when)
+    if seconds is None:
+        await reply_ephemeral(interaction, "Could not read that time. Use a value such as `10m`, `2h`, `3d` or `1w`.")
+        await log_interaction(interaction, action="reminder_add", reason=f"invalid when: {when}", success=False)
+        return
+    if seconds < REMINDER_MIN_SECONDS:
+        await reply_ephemeral(interaction, f"Reminders must be at least {REMINDER_MIN_SECONDS} seconds ahead.")
+        await log_interaction(interaction, action="reminder_add", reason=f"too soon: {when}", success=False)
+        return
+    if seconds > REMINDER_MAX_SECONDS:
+        await reply_ephemeral(interaction, "Reminders can be at most 365 days ahead.")
+        await log_interaction(interaction, action="reminder_add", reason=f"too far: {when}", success=False)
+        return
+    if channel is not None:
+        if channel.guild.id != interaction.guild.id:
+            await reply_ephemeral(interaction, "That channel belongs to a different server.")
+            await log_interaction(interaction, action="reminder_add", reason="foreign channel", success=False)
+            return
+        me = interaction.guild.me
+        if me is None or not channel.permissions_for(me).send_messages:
+            await reply_ephemeral(interaction, f"I cannot post in {channel.mention}.")
+            await log_interaction(interaction, action="reminder_add", reason="missing send permission", success=False)
+            return
+    if REMINDER_STORE.count_active(interaction.user.id) >= REMINDER_MAX_ACTIVE:
+        await reply_ephemeral(
+            interaction,
+            f"You already have {REMINDER_MAX_ACTIVE} active reminders. Cancel one with `/reminder cancel` first.",
+        )
+        await log_interaction(interaction, action="reminder_add", reason="limit reached", success=False)
+        return
+    repeat_value = repeat.value if repeat else "none"
+    remind_at = reminder_iso_at(reminder_utc_now() + timedelta(seconds=seconds))
+    reminder_id = REMINDER_STORE.create(
+        user_id=interaction.user.id,
+        guild_id=interaction.guild.id,
+        channel_id=channel.id if channel else None,
+        text=body,
+        remind_at=remind_at,
+        repeat=repeat_value,
+    )
+    when_moment = parse_reminder_iso(remind_at)
+    when_ts = int(when_moment.timestamp()) if when_moment else 0
+    destination = channel.mention if channel else "your DMs"
+    repeat_note = f" · repeats **{repeat_value}**" if repeat_value != "none" else ""
+    await reply_ephemeral(
+        interaction,
+        f"⏰ Reminder `#{reminder_id}` set for <t:{when_ts}:R> ({destination}){repeat_note}: {body}",
+    )
+    await log_interaction(interaction, action="reminder_add", reason=f"#{reminder_id} in {format_duration(seconds)}", success=True)
+
+
+@reminder_group.command(name="list", description="List your active reminders in this server.")
+async def reminder_list(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "reminder_list"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="reminder_list", reason="no guild context", success=False)
+        return
+    rows = REMINDER_STORE.list_active(interaction.user.id, interaction.guild.id)
+    if not rows:
+        await reply_ephemeral(interaction, "You have no active reminders in this server.")
+        await log_interaction(interaction, action="reminder_list", reason="none", success=False)
+        return
+    lines = ["**Your reminders**"]
+    for entry in rows:
+        moment = parse_reminder_iso(entry.get("remind_at"))
+        ts = int(moment.timestamp()) if moment else 0
+        destination = f"<#{entry['channel_id']}>" if entry.get("channel_id") else "DM"
+        repeat = str(entry.get("repeat") or "none")
+        suffix = f" · {repeat}" if repeat != "none" else ""
+        lines.append(f"`#{entry['id']}` <t:{ts}:R> — {entry.get('text')} ({destination}{suffix})")
+    await _send_mod_chunks(interaction, "\n".join(lines))
+    await log_interaction(interaction, action="reminder_list", reason=f"{len(rows)} active", success=True)
+
+
+@reminder_group.command(name="cancel", description="Cancel one of your reminders.")
+@app_commands.describe(reminder_id="The reminder ID shown by /reminder list")
+async def reminder_cancel(
+    interaction: discord.Interaction,
+    reminder_id: app_commands.Range[int, 1, 2147483647],
+) -> None:
+    if not await ensure_interaction_command_access(interaction, "reminder_cancel"):
+        return
+    if interaction.guild is None:
+        await reply_ephemeral(interaction, "This command can only be used in a server.")
+        await log_interaction(interaction, action="reminder_cancel", reason="no guild context", success=False)
+        return
+    removed = REMINDER_STORE.cancel(int(reminder_id), interaction.user.id)
+    if removed:
+        await reply_ephemeral(interaction, f"Cancelled reminder `#{reminder_id}`.")
+        await log_interaction(interaction, action="reminder_cancel", reason=f"#{reminder_id}", success=True)
+    else:
+        await reply_ephemeral(interaction, f"No active reminder `#{reminder_id}` found for you.")
+        await log_interaction(interaction, action="reminder_cancel", reason=f"#{reminder_id} not found", success=False)
+
+
+bot.tree.add_command(reminder_group)
 bot.tree.add_command(birthday_group)
 bot.tree.add_command(dnd_group)
 register_dnd_commands(
