@@ -146,6 +146,51 @@ COMMAND_PERMISSION_METADATA: dict[str, dict[str, str]] = {
         "description": "Cancel one of your reminders",
         "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
     },
+    "palworld_pal": {
+        "label": "/palworld pal",
+        "description": "Look up a Pal",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_item": {
+        "label": "/palworld item",
+        "description": "Look up an item and its recipe",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_skill": {
+        "label": "/palworld skill",
+        "description": "Look up a skill",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_breed": {
+        "label": "/palworld breed",
+        "description": "Predict a breeding result",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_search": {
+        "label": "/palworld search",
+        "description": "Search Pals, items and skills",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_random": {
+        "label": "/palworld random",
+        "description": "Show a random Pal",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_info": {
+        "label": "/palworld info",
+        "description": "Explain Palworld mechanics",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_status": {
+        "label": "/palworld status",
+        "description": "Show Palworld data version and counts",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "palworld_sync": {
+        "label": "/palworld sync",
+        "description": "Rebuild the Palworld index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
     "shorten": {"label": "/shorten", "description": "Create short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "expand": {"label": "/expand", "description": "Expand short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "uptime": {"label": "/uptime", "description": "Uptime monitor summary", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
