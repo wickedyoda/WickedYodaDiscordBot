@@ -191,13 +191,15 @@ def test_refresh_all_covers_every_game() -> None:
 def test_snapshot_and_overview_render() -> None:
     source = FakeSource(marker="v9", synced_at=int(time.time()) - 7200)
     registry = _registry(source)
+    registry.seed()  # learns the indexed upstream marker
     snapshot = registry.snapshot(registry.get("palworld"))
     assert snapshot["ready"] is True
     assert snapshot["counts"]["pals"] == 333
     assert snapshot["stale"] is False
     assert snapshot["extra"]["game_version"] == "1.1"
     text = format_snapshot(snapshot, registry.policy)
-    assert "Palworld" in text and "game 1.1" in text.lower() or "1.1" in text
+    assert "Palworld" in text and "1.1" in text
+    assert "Upstream marker: `v9`" in text
     overview = format_overview(registry)
     assert "Game data refresh" in overview
     assert "Auto refresh: on" in overview

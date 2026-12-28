@@ -11,6 +11,8 @@
   page in the web admin, and `GAME_DATA_AUTO_REFRESH` / `GAME_DATA_CHECK_MINUTES` /
   `GAME_DATA_MAX_AGE_DAYS` environment controls.
 - Added `fuzz/fuzz_oncehuman.py` and wired it into the fuzz workflow.
+- `/gamedata status` and the web Game Data page show the stored upstream marker per game, and indexes
+  created before the marker existed backfill it on the next refresh.
 - Added the Palworld database commands `/palworld pal`, `item`, `skill`, `breed`, `search`,
   `random`, `info`, `status` and `sync`. Data is fetched from PalSphere on start-up, cached as SQLite in
   `DATA_DIR`, refreshed automatically, and fuzzy-matched with slash-command autocomplete.
