@@ -199,6 +199,11 @@ class PalworldDatabase:
             age = time.time() - float(existing.get("synced_at") or 0)
             if age < max_age:
                 self._status = "ready"
+                if not existing.get("upstream_marker"):
+                    marker = self.upstream_marker()
+                    if marker:
+                        self.set_meta("upstream_marker", marker)
+                        existing["upstream_marker"] = marker
                 return {"status": "fresh", "age_seconds": int(age), **existing}
         try:
             raw = {dataset: self._load_dataset(dataset, force=force) for dataset in DATASETS}
