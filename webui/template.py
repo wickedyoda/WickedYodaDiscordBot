@@ -708,6 +708,8 @@ PAGE_TEMPLATE = """
                 <option value="{{ url_for('guilds_page') }}">Servers</option>
                 <option value="{{ url_for('guild_settings') }}">Guild Settings</option>
                 <option value="{{ url_for('moderation') }}">Moderation</option>
+            <option value="{{ url_for('gamedata_page') }}">Game Data</option>
+                <option value="{{ url_for('gamedata_page') }}">Game Data</option>
                 <option value="{{ url_for('command_permissions') }}">Command Permissions</option>
                 <option value="{{ url_for('bot_profile') }}">Bot Profile</option>
                 <option value="{{ url_for('random_user_page') }}">Random User</option>
@@ -3451,6 +3453,82 @@ PAGE_TEMPLATE = """
           <button class="btn btn-primary" type="submit" {% if not can_manage_guild %}disabled{% endif %}>Save Guild Settings</button>
         </form>
       </div>
+    {% elif page == "gamedata" %}
+      <div class="card card-soft p-3 mb-3">
+        <h1 class="h5 mb-2">🎮 Game Data</h1>
+        <p class="small text-secondary mb-0">
+          Palworld and Once Human slash commands read from local indexes. After a game update use
+          <strong>Check upstream</strong> to see whether the source changed, then <strong>Auto</strong> or
+          <strong>Full rebuild</strong> to refresh. Automatic checks also run in the background.
+        </p>
+      </div>
+      {% if not ok %}
+      <div class="alert alert-danger py-2 small">{{ error or 'Game data is not available in this runtime.' }}</div>
+      {% endif %}
+      {% if result %}
+      <div class="alert {{ 'alert-success' if result.ok else 'alert-danger' }} py-2 small">{{ result.message or result.error }}</div>
+      {% endif %}
+      <div class="small text-secondary mb-3">
+        Auto refresh: <strong>{{ 'on' if data_policy.auto_refresh else 'off' }}</strong>
+        · check every <strong>{{ data_policy.check_minutes }}</strong> min
+        · rebuild after <strong>{{ data_policy.max_age_days }}</strong> days
+        <span class="badge bg-secondary ms-2">GAME_DATA_AUTO_REFRESH / GAME_DATA_CHECK_MINUTES / GAME_DATA_MAX_AGE_DAYS</span>
+      </div>
+      {% for game in games %}
+      <div class="card p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+          <div>
+            <h2 class="h6 mb-0">{{ game.emoji }} {{ game.label }}</h2>
+            <div class="small text-secondary">Commands: {{ game.commands | join(', ') }}</div>
+          </div>
+          <div>
+            {% if game.ready %}
+              <span class="badge bg-success">indexed</span>
+            {% else %}
+              <span class="badge bg-warning text-dark">not indexed</span>
+            {% endif %}
+            {% if game.stale %}<span class="badge bg-danger">stale</span>{% endif %}
+          </div>
+        </div>
+        {% if game.ready %}
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          {% for row in game.count_list[:14] %}
+          <span class="badge bg-body-secondary text-body">{{ row.label }} {{ row.value }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div class="small text-secondary mb-2">
+          Indexed <strong>{{ game.age_label }}</strong> ago
+          · last action <strong>{{ game.last_action }}</strong> → <strong>{{ game.last_result }}</strong>
+          {% if game.upstream_known %}· upstream <code>{{ game.upstream_known }}</code>{% endif %}
+        </div>
+        {% set events = history.get(game.key) or [] %}
+        {% if events %}
+        <details class="mb-2">
+          <summary class="small text-secondary">Recent refresh events</summary>
+          <ul class="small text-secondary mb-0">
+            {% for event in events | reverse %}
+            <li>{{ event.action }} → {{ event.result }}{% if event.reason %} ({{ event.reason }}){% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+        <form method="post" action="{{ url_for('gamedata_page') }}" class="d-flex flex-wrap gap-2 align-items-center">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="game" value="{{ game.key }}">
+          <button class="btn btn-outline-secondary btn-sm" type="submit" name="mode" value="check" {% if not can_manage_guild %}disabled{% endif %}>Check upstream</button>
+          <button class="btn btn-outline-primary btn-sm" type="submit" name="mode" value="auto" {% if not can_manage_guild %}disabled{% endif %}>Auto refresh</button>
+          <button class="btn btn-primary btn-sm" type="submit" name="mode" value="full" {% if not can_manage_guild %}disabled{% endif %}>Full rebuild</button>
+        </form>
+      </div>
+      {% else %}
+      <div class="alert alert-secondary py-2 small">No game datasets are registered.</div>
+      {% endfor %}
+      <div class="small text-secondary">
+        Rebuilds run in the background; a full Once Human rebuild takes a couple of minutes because it walks the wiki.
+        Palworld data: PalSphere (non-commercial, attribution). Once Human data: community wiki, CC BY-SA.
+      </div>
+
     {% elif page == "moderation" %}
       <div class="card card-soft p-3 mb-3">
         <h1 class="h5 mb-1">Moderation</h1>

@@ -436,7 +436,8 @@ def test_bot_registers_palworld_commands() -> None:
     assert COMMAND_PERMISSION_METADATA["palworld_sync"]["default_policy"] == "moderator"
     for key in ("palworld_pal", "palworld_item", "palworld_skill", "palworld_breed", "palworld_search"):
         assert COMMAND_PERMISSION_METADATA[key]["default_policy"] == "public"
-    assert hasattr(bot_module.bot, "palworld_sync_loop")
+    assert hasattr(bot_module.bot, "game_data_sync_loop")
+    assert "palworld" in bot_module.GAME_DATA.entries
 
 
 def test_autocomplete_choices_use_the_index(db: PalworldDatabase, monkeypatch) -> None:

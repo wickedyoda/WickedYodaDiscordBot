@@ -209,6 +209,9 @@ class PalworldDatabase:
             return {"status": "error", "error": self._status_detail}
         self._status = "ready"
         self._status_detail = ""
+        marker = self.upstream_marker()
+        if marker:
+            self.set_meta("upstream_marker", marker)
         return {"status": "ok", **self.stats(), "written": True, "game_version": built.get("game_version")}
 
     def _load_dataset(self, dataset: str, *, force: bool) -> dict:
@@ -644,6 +647,7 @@ class PalworldDatabase:
             }
         return {
             "ready": True,
+            "upstream_marker": meta.get("upstream_marker", ""),
             "game_version": meta.get("game_version", "unknown"),
             "extracted_at": meta.get("extracted_at", "unknown"),
             "synced_at": int(meta.get("synced_at") or 0),
@@ -662,9 +666,11 @@ class PalworldDatabase:
         if not norm:
             return None
         order = self._ORDER_BY.get(table, "ORDER BY rowid")
+        matched = "exact"
         with self._lock:
             row = conn.execute(f"SELECT * FROM {table} WHERE name_norm = ? {order} LIMIT 1", (norm,)).fetchone()
             if row is None:
+                matched = "partial"
                 row = conn.execute(f"SELECT * FROM {table} WHERE name_norm LIKE ? {order} LIMIT 1", (f"{norm}%",)).fetchone()
             if row is None:
                 row = conn.execute(
@@ -673,10 +679,16 @@ class PalworldDatabase:
                 ).fetchone()
             if row is None:
                 candidates = [r["name_norm"] for r in conn.execute(f"SELECT DISTINCT name_norm FROM {table}").fetchall()]
-                matches = difflib.get_close_matches(norm, candidates, n=1, cutoff=0.72)
-                if matches:
-                    row = conn.execute(f"SELECT * FROM {table} WHERE name_norm = ? {order} LIMIT 1", (matches[0],)).fetchone()
-        return dict(row) if row else None
+                matches = difflib.get_close_matches(norm, candidates, n=1, cutoff=0.8)
+                if not matches:
+                    return None
+                matched = "fuzzy"
+                row = conn.execute(f"SELECT * FROM {table} WHERE name_norm = ? {order} LIMIT 1", (matches[0],)).fetchone()
+        if row is None:
+            return None
+        entity = dict(row)
+        entity["matched"] = matched
+        return entity
 
     def suggestions(self, table: str, query: str, limit: int = 25) -> list[str]:
         """Autocomplete helper: unique names ranked by closeness."""
@@ -754,6 +766,33 @@ class PalworldDatabase:
             total = conn.execute("SELECT COUNT(*) AS n FROM skill_pals WHERE skill = ?", (skill_key,)).fetchone()["n"]
         labels = [f"{row['pal']}{' Lv' + str(row['level']) if row['level'] else ''}" for row in rows]
         return labels, total
+
+    def set_meta(self, key: str, value: str) -> None:
+        conn = self._connect()
+        with self._lock, conn:
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (str(key), str(value)))
+
+    def upstream_marker(self) -> str:
+        """Cheap freshness probe: ETag / Last-Modified of one dataset, no body download."""
+        for template in source_urls():
+            url = template.format(dataset="species")
+            for method in ("HEAD", "GET"):
+                try:
+                    request = urllib.request.Request(url, method=method, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"})
+                    with urllib.request.urlopen(request, timeout=20) as response:  # nosec B310
+                        marker = "|".join(
+                            filter(None, [response.headers.get("ETag", "").strip(), response.headers.get("Last-Modified", "").strip()])
+                        )
+                    if marker:
+                        return marker[:120]
+                    break
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (405, 501) and method == "HEAD":
+                        continue
+                    break
+                except (urllib.error.URLError, OSError):
+                    break
+        return ""
 
     def random_pal(self) -> dict | None:
         conn = self._connect()
@@ -877,7 +916,10 @@ def _skill_brief(skill: dict) -> str:
 def format_pal(pal: dict, skills: list[dict], limit: int = MAX_RESPONSE_CHARS) -> str:
     elements = pal.get("elements") or "—"
     dex = f"Paldex #{pal['dex']}" if pal.get("dex") else "not in Paldex"
-    lines = [f"**{pal['name']}** — {dex} · {elements} · size {pal.get('size') or '—'} · rarity {pal.get('rarity', '—')}"]
+    lines = []
+    if pal.get("matched") == "fuzzy":
+        lines.append("🔎 No exact match — showing the closest Pal.")
+    lines.append(f"**{pal['name']}** — {dex} · {elements} · size {pal.get('size') or '—'} · rarity {pal.get('rarity', '—')}")
     traits = []
     if pal.get("nocturnal"):
         traits.append("🌙 nocturnal")

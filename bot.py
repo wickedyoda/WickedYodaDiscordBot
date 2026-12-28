@@ -31,6 +31,7 @@ from defusedxml import ElementTree as DefusedET
 from discord import app_commands
 from discord.ext import commands
 
+from app import oncehuman as oh
 from app.achievements import ACHIEVEMENTS, AchievementStore
 from app.cookies import CookieStore
 from app.fun_data import (
@@ -40,6 +41,9 @@ from app.fun_data import (
     WOULD_YOU_RATHER_EXTENDED,
     YODA_WISDOM_EXTENDED,
 )
+from app.gamedata import GameDataRegistry, GameEntry, policy_from_env
+from app.gamedata import format_overview as format_game_data_overview
+from app.gamedata import format_snapshot as format_game_data_snapshot
 from app.interactive_games import GuessTheNumberView, RockPaperScissorsView, TriviaView
 from app.moderation_ext import (
     ModerationStore,
@@ -134,6 +138,7 @@ from core.bot_constants import (
 )
 from core.moderation_filter import apply_moderation_filter
 from core.runtime_env import PROTECTED_CONTAINER_ENV_KEYS, load_env_file
+from core.web_gamedata import configure_web_game_data, run_web_get_game_data, run_web_refresh_game_data
 from core.web_moderation import (
     configure_web_moderation,
     run_web_ban_member,
@@ -4141,8 +4146,27 @@ ACHIEVEMENT_STORE = AchievementStore(ACTION_DB_PATH)
 TRANSLATION_STORE = TranslationStore(ACTION_DB_PATH)
 REMINDER_STORE = ReminderStore(ACTION_DB_PATH)
 PALWORLD_DB = PalworldDatabase(os.path.join(ACTIONS_DIR, "palworld.db"))
-PALWORLD_SYNC_SECONDS = 6 * 60 * 60
-PALWORLD_RETRY_SECONDS = 15 * 60
+ONCEHUMAN_DB = oh.OnceHumanDatabase(os.path.join(ACTIONS_DIR, "oncehuman.db"))
+GAME_DATA = GameDataRegistry(policy_from_env())
+GAME_DATA.register(
+    GameEntry(
+        key="palworld",
+        label="Palworld",
+        emoji="🐾",
+        source=PALWORLD_DB,
+        commands=("/palworld pal", "/palworld item", "/palworld skill", "/palworld breed"),
+    )
+)
+GAME_DATA.register(
+    GameEntry(
+        key="oncehuman",
+        label="Once Human",
+        emoji="🧟",
+        source=ONCEHUMAN_DB,
+        commands=("/oncehuman deviation", "/oncehuman weapon", "/oncehuman item", "/oncehuman npc"),
+    )
+)
+GAME_DATA.seed()
 
 
 async def resolve_member_activity_members_async(guild_id: int, user_ids: list[int]) -> dict[int, discord.Member]:
@@ -5765,7 +5789,8 @@ class ModerationBot(commands.Bot):
         self.youtube_monitor_task: asyncio.Task | None = None
         self.tempban_task: asyncio.Task | None = None
         self.reminder_task: asyncio.Task | None = None
-        self.palworld_task: asyncio.Task | None = None
+        self.gamedata_task: asyncio.Task | None = None
+        self.game_data_jobs: dict[str, asyncio.Task] = {}
         self.member_activity_backfill_task: asyncio.Task | None = None
         self.web_channel_options: list[dict] = []
         self.web_role_options: list[dict] = []
@@ -5846,6 +5871,8 @@ class ModerationBot(commands.Bot):
                 manage_discourse=run_web_manage_discourse_settings,
                 get_translation_settings=run_web_get_translation_settings,
                 manage_translation_settings=run_web_manage_translation_settings,
+                get_game_data=run_web_get_game_data,
+                refresh_game_data=run_web_refresh_game_data,
                 host=WEB_BIND_HOST,
                 port=WEB_PORT,
             )
@@ -5908,6 +5935,8 @@ class ModerationBot(commands.Bot):
                         manage_discourse=run_web_manage_discourse_settings,
                         get_translation_settings=run_web_get_translation_settings,
                         manage_translation_settings=run_web_manage_translation_settings,
+                        get_game_data=run_web_get_game_data,
+                        refresh_game_data=run_web_refresh_game_data,
                         host=WEB_BIND_HOST,
                         port=WEB_TLS_PORT,
                         ssl_context=ssl_context,
@@ -5919,8 +5948,8 @@ class ModerationBot(commands.Bot):
             self.tempban_task = self.loop.create_task(self.tempban_sweeper_loop(), name="tempban-sweeper")
         if self.reminder_task is None or self.reminder_task.done():
             self.reminder_task = self.loop.create_task(self.reminder_loop(), name="reminder-loop")
-        if self.palworld_task is None or self.palworld_task.done():
-            self.palworld_task = self.loop.create_task(self.palworld_sync_loop(), name="palworld-sync")
+        if self.gamedata_task is None or self.gamedata_task.done():
+            self.gamedata_task = self.loop.create_task(self.game_data_sync_loop(), name="game-data-sync")
 
     async def tempban_sweeper_loop(self) -> None:
         """Lift temporary bans whose expiry has passed; one pass per minute."""
@@ -5965,27 +5994,59 @@ class ModerationBot(commands.Bot):
                 logger.exception("Temporary ban sweeper failed")
             await asyncio.sleep(60)
 
-    async def palworld_sync_loop(self) -> None:
-        """Download and index the Palworld datasets, then keep the index fresh."""
+    async def game_data_sync_loop(self) -> None:
+        """Keep every registered game index fresh (Palworld, Once Human)."""
         while not self.is_closed():
-            try:
-                result = await asyncio.to_thread(PALWORLD_DB.refresh)
-                if result.get("status") in ("ok", "fresh"):
-                    logger.info(
-                        "Palworld database ready: %s pals, %s items, %s skills (game %s)",
-                        result.get("pals"),
-                        result.get("items"),
-                        result.get("skills"),
-                        result.get("game_version", "?"),
-                    )
-                    wait_seconds = PALWORLD_SYNC_SECONDS
+            for entry in list(GAME_DATA.entries.values()):
+                snapshot = GAME_DATA.snapshot(entry)
+                if not snapshot["ready"]:
+                    reason = "index missing"
+                elif GAME_DATA.policy.auto_refresh:
+                    reason = "scheduled check"
                 else:
-                    logger.warning("Palworld sync failed: %s", result.get("error", "unknown"))
-                    wait_seconds = PALWORLD_RETRY_SECONDS
-            except Exception:
-                logger.exception("Palworld sync crashed")
-                wait_seconds = PALWORLD_RETRY_SECONDS
-            await asyncio.sleep(wait_seconds)
+                    logger.info("Game data auto refresh disabled; skipping %s", entry.key)
+                    continue
+                try:
+                    result = await asyncio.to_thread(GAME_DATA.refresh, entry, "auto")
+                    outcome = result.get("outcome") or {}
+                    status = outcome.get("status") or ("changed" if result.get("probe", {}).get("changed") else "current")
+                    logger.info(
+                        "Game data %s (%s): %s -> %s (%s)",
+                        entry.key,
+                        reason,
+                        result.get("action"),
+                        status,
+                        result.get("reason", "skipped" if result.get("skipped") else "up to date"),
+                    )
+                    if outcome.get("status") == "error":
+                        logger.warning("Game data %s refresh failed: %s", entry.key, outcome.get("error"))
+                except Exception:
+                    logger.exception("Game data refresh crashed for %s", entry.key)
+            await asyncio.sleep(GAME_DATA.policy.check_seconds)
+
+    def schedule_game_data_refresh(self, game: str, mode: str) -> dict:
+        """Start a refresh job for one game without blocking the caller (used by the web GUI)."""
+        entry = GAME_DATA.get(game)
+        if entry is None:
+            return {"ok": False, "error": f"Unknown game '{game}'."}
+        running = self.game_data_jobs.get(entry.key)
+        if running and not running.done():
+            return {"ok": False, "error": f"A refresh for {entry.label} is already running."}
+        task = self.loop.create_task(self._run_game_data_refresh(entry, mode), name=f"gamedata-refresh-{entry.key}")
+        self.game_data_jobs[entry.key] = task
+        return {"ok": True, "game": entry.key, "label": entry.label, "mode": mode, "queued": True}
+
+    async def _run_game_data_refresh(self, entry: GameEntry, mode: str) -> None:
+        try:
+            result = await asyncio.to_thread(GAME_DATA.refresh, entry, mode)
+            logger.info(
+                "Game data %s manual refresh (%s): %s",
+                entry.key,
+                mode,
+                result.get("action"),
+            )
+        except Exception:
+            logger.exception("Game data %s manual refresh failed", entry.key)
 
     async def reminder_loop(self) -> None:
         """Fire reminders whose time has come; one pass every 30 seconds."""
@@ -7156,6 +7217,14 @@ configure_web_moderation(
     logger=logger,
     record_action_safe=record_action_safe,
     moderation_store=MOD_STORE,
+)
+
+
+configure_web_game_data(
+    registry=GAME_DATA,
+    logger=logger,
+    record_action_safe=record_action_safe,
+    scheduler=bot.schedule_game_data_refresh,
 )
 
 
@@ -8415,6 +8484,17 @@ async def reminder_cancel(
 
 bot.tree.add_command(reminder_group)
 
+GAME_CHOICE_DESCRIPTION = "Which game database to refresh"
+SYNC_MODE_DESCRIPTION = (
+    "auto = check the game data and rebuild only when it changed, "
+    "check = compare upstream without rebuilding, full = re-download and rebuild now"
+)
+SYNC_MODE_CHOICES = [
+    app_commands.Choice(name="Auto (detect updates)", value="auto"),
+    app_commands.Choice(name="Check upstream only", value="check"),
+    app_commands.Choice(name="Full rebuild now", value="full"),
+]
+
 palworld_group = app_commands.Group(name="palworld", description="Palworld Pals, items, skills and breeding database.")
 
 PALWORLD_INFO_CHOICES = [app_commands.Choice(name=key.title(), value=key) for key in INFO_TOPICS]
@@ -8617,26 +8697,316 @@ async def palworld_status(interaction: discord.Interaction) -> None:
 
 
 @palworld_group.command(name="sync", description="Re-download the Palworld datasets and rebuild the index (staff).")
-async def palworld_sync(interaction: discord.Interaction) -> None:
-    if not await ensure_interaction_command_access(interaction, "palworld_sync"):
-        return
-    await interaction.response.defer(ephemeral=True, thinking=True)
-    result = await asyncio.to_thread(PALWORLD_DB.refresh, force=True)
-    if result.get("status") == "error":
-        await reply_ephemeral(interaction, f"⚠️ Palworld sync failed: {result.get('error', 'unknown error')}", ephemeral=True)
-        await log_interaction(interaction, action="palworld_sync", reason="failed", success=False)
-        return
-    info = await asyncio.to_thread(PALWORLD_DB.stats)
-    await reply_ephemeral(interaction, "🔄 Re-indexed.\n" + format_stats(info), ephemeral=True)
-    await log_interaction(
+@app_commands.describe(mode=SYNC_MODE_DESCRIPTION)
+@app_commands.choices(mode=SYNC_MODE_CHOICES)
+async def palworld_sync(interaction: discord.Interaction, mode: app_commands.Choice[str] | None = None) -> None:
+    await run_game_data_command(
         interaction,
-        action="palworld_sync",
-        reason=f"{info.get('pals')} pals, {info.get('items')} items, game {info.get('game_version')}",
-        success=True,
+        game="palworld",
+        command_key="palworld_sync",
+        mode=mode.value if mode else "full",
     )
 
 
 bot.tree.add_command(palworld_group)
+
+oncehuman_group = app_commands.Group(name="oncehuman", description="Once Human deviations, gear, items, NPCs and locations.")
+
+ONCEHUMAN_KINDS = {
+    "deviation": ("🧬", "Deviation"),
+    "weapon": ("🔫", "Weapon"),
+    "armor": ("🛡️", "Armor"),
+    "item": ("📦", "Item"),
+    "npc": ("🧑", "NPC or enemy"),
+    "location": ("📍", "Location"),
+}
+
+
+def oncehuman_choices(kind: str | None, current: str, limit: int = 25) -> list[app_commands.Choice[str]]:
+    """Autocomplete names from the Once Human index (empty while it is loading)."""
+    if not ONCEHUMAN_DB.ready():
+        return []
+    try:
+        names = ONCEHUMAN_DB.suggestions(current or "", (kind,) if kind else None, limit)
+    except sqlite3.Error:
+        return []
+    choices: list[app_commands.Choice[str]] = []
+    seen: set[str] = set()
+    for name in names:
+        label = str(name)[:100]
+        if not label or label.casefold() in seen:
+            continue
+        seen.add(label.casefold())
+        choices.append(app_commands.Choice(name=label, value=label))
+    return choices[:limit]
+
+
+async def require_oncehuman_ready(interaction: discord.Interaction) -> bool:
+    if ONCEHUMAN_DB.ready():
+        return True
+    detail = ONCEHUMAN_DB.status_detail or "the wiki index is still building"
+    await reply_ephemeral(
+        interaction,
+        f"🧟 The Once Human database is not available yet ({detail}). It syncs automatically — try again in a minute.",
+    )
+    return False
+
+
+async def oncehuman_lookup(interaction: discord.Interaction, *, command_key: str, kind: str, query: str) -> None:
+    emoji, label = ONCEHUMAN_KINDS.get(kind, ("📦", kind.title()))
+    if not await ensure_interaction_command_access(interaction, command_key):
+        return
+    if not await require_oncehuman_ready(interaction):
+        return
+    needle = (query or "").strip()
+    if not needle:
+        await reply_ephemeral(interaction, f"Give me a {label.lower()} name.")
+        return
+    entity = await asyncio.to_thread(ONCEHUMAN_DB.find, needle, (kind,))
+    if entity is None:
+        entity = await asyncio.to_thread(ONCEHUMAN_DB.find, needle)
+        if entity is not None and str(entity.get("kind")) != kind:
+            await reply_ephemeral(
+                interaction,
+                f"{emoji} No {label.lower()} called `{needle}`, but there is a **{entity['name']}** ({entity['kind']}).",
+            )
+            await log_interaction(interaction, action=command_key, reason=f"kind mismatch: {needle}", success=False)
+            return
+    if entity is None:
+        hints = await asyncio.to_thread(ONCEHUMAN_DB.suggestions, needle, None, 3)
+        if hints:
+            await reply_ephemeral(
+                interaction, f"{emoji} No {label.lower()} found for `{needle}`. Did you mean {', '.join(f'**{h}**' for h in hints)}?"
+            )
+        else:
+            await reply_ephemeral(interaction, f"{emoji} No {label.lower()} found for `{needle}`. Try `/oncehuman search`.")
+        await log_interaction(interaction, action=command_key, reason=f"not found: {truncate_log_text(needle)}", success=False)
+        return
+    await reply_ephemeral(interaction, oh.format_entity(entity))
+    await log_interaction(interaction, action=command_key, reason=truncate_log_text(str(entity.get("name"))), success=True)
+
+
+@oncehuman_group.command(name="deviation", description="Look up a Deviation: utility, produced item, environment needs, variants.")
+@app_commands.describe(**{"query": "Deviation name (typos are fine)"})
+async def oncehuman_deviation(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_deviation", kind="deviation", query=query)
+
+
+@oncehuman_deviation.autocomplete("query")
+async def oncehuman_deviation_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("deviation", current, 25)
+
+
+@oncehuman_group.command(name="weapon", description="Look up a weapon: damage, fire rate, magazine, crit stats and features.")
+@app_commands.describe(**{"query": "Weapon name (typos are fine)"})
+async def oncehuman_weapon(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_weapon", kind="weapon", query=query)
+
+
+@oncehuman_weapon.autocomplete("query")
+async def oncehuman_weapon_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("weapon", current, 25)
+
+
+@oncehuman_group.command(name="armor", description="Look up an armor piece or set: HP, pollution resistance, psi intensity, features.")
+@app_commands.describe(**{"query": "Armor name (typos are fine)"})
+async def oncehuman_armor(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_armor", kind="armor", query=query)
+
+
+@oncehuman_armor.autocomplete("query")
+async def oncehuman_armor_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("armor", current, 25)
+
+
+@oncehuman_group.command(name="item", description="Look up an item, material, ammo or mod: type, rarity, stack, prices, sources.")
+@app_commands.describe(**{"query": "Item name (typos are fine)"})
+async def oncehuman_item(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_item", kind="item", query=query)
+
+
+@oncehuman_item.autocomplete("query")
+async def oncehuman_item_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("item", current, 25)
+
+
+@oncehuman_group.command(name="npc", description="Look up an NPC, merchant or enemy: type, location and coordinates.")
+@app_commands.describe(**{"query": "Character name (typos are fine)"})
+async def oncehuman_npc(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_npc", kind="npc", query=query)
+
+
+@oncehuman_npc.autocomplete("query")
+async def oncehuman_npc_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("npc", current, 25)
+
+
+@oncehuman_group.command(name="location", description="Look up a settlement, stronghold or point of interest with coordinates.")
+@app_commands.describe(**{"query": "Location name (typos are fine)"})
+async def oncehuman_location(interaction: discord.Interaction, query: str) -> None:
+    await oncehuman_lookup(interaction, command_key="oncehuman_location", kind="location", query=query)
+
+
+@oncehuman_location.autocomplete("query")
+async def oncehuman_location_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return oncehuman_choices("location", current, 25)
+
+
+@oncehuman_group.command(name="search", description="Search every Once Human catalog at once (deviations, gear, items, NPCs, places).")
+@app_commands.describe(query="Word or partial name to look for")
+async def oncehuman_search(interaction: discord.Interaction, query: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "oncehuman_search"):
+        return
+    if not await require_oncehuman_ready(interaction):
+        return
+    needle = query.strip()
+    if not needle:
+        await reply_ephemeral(interaction, "Give me something to search for.")
+        return
+    results = await asyncio.to_thread(ONCEHUMAN_DB.search, needle)
+    text = oh.format_search(results, needle)
+    if text is None:
+        await reply_ephemeral(interaction, f"🔎 Nothing in the Once Human data matches `{truncate_log_text(needle)}`.")
+        await log_interaction(interaction, action="oncehuman_search", reason=f"no match: {truncate_log_text(needle)}", success=False)
+        return
+    await reply_ephemeral(interaction, text)
+    await log_interaction(interaction, action="oncehuman_search", reason=truncate_log_text(needle), success=True)
+
+
+@oncehuman_group.command(name="random", description="Show a random record from any Once Human catalog.")
+@app_commands.describe(kind="Limit to one catalog (optional)")
+@app_commands.choices(kind=[app_commands.Choice(name=label, value=key) for key, (_emoji, label) in ONCEHUMAN_KINDS.items()])
+async def oncehuman_random(interaction: discord.Interaction, kind: app_commands.Choice[str] | None = None) -> None:
+    if not await ensure_interaction_command_access(interaction, "oncehuman_random"):
+        return
+    if not await require_oncehuman_ready(interaction):
+        return
+    entity = await asyncio.to_thread(ONCEHUMAN_DB.random_entity, kind.value if kind else None)
+    if entity is None:
+        await reply_ephemeral(interaction, "🧟 The Once Human index is empty right now.")
+        return
+    await reply_ephemeral(interaction, oh.format_entity(entity))
+    await log_interaction(interaction, action="oncehuman_random", reason=str(entity.get("name")), success=True)
+
+
+@oncehuman_group.command(name="info", description="How Once Human systems work (deviations, blueprints, gear, pollution, scenarios).")
+@app_commands.describe(topic="Topic to explain")
+@app_commands.choices(topic=[app_commands.Choice(name=key.title(), value=key) for key in oh.INFO_TOPICS])
+async def oncehuman_info(interaction: discord.Interaction, topic: app_commands.Choice[str]) -> None:
+    if not await ensure_interaction_command_access(interaction, "oncehuman_info"):
+        return
+    await reply_ephemeral(interaction, oh.format_info(topic.value, ONCEHUMAN_DB))
+    await log_interaction(interaction, action="oncehuman_info", reason=topic.value, success=True)
+
+
+@oncehuman_group.command(name="status", description="Show the Once Human index size, source revision and sync state.")
+async def oncehuman_status(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "oncehuman_status"):
+        return
+    info = await asyncio.to_thread(ONCEHUMAN_DB.stats)
+    if not info.get("ready"):
+        await reply_ephemeral(
+            interaction,
+            f"🧟 Once Human index not ready (status: `{ONCEHUMAN_DB.status}`; {ONCEHUMAN_DB.status_detail or 'sync pending'}).",
+        )
+        return
+    await reply_ephemeral(interaction, oh.format_stats(info))
+    await log_interaction(interaction, action="oncehuman_status", reason=str(info.get("entities")), success=True)
+
+
+@oncehuman_group.command(name="sync", description="Refresh the Once Human index from the wiki (staff).")
+@app_commands.describe(mode=SYNC_MODE_DESCRIPTION)
+@app_commands.choices(mode=SYNC_MODE_CHOICES)
+async def oncehuman_sync(interaction: discord.Interaction, mode: app_commands.Choice[str] | None = None) -> None:
+    await run_game_data_command(
+        interaction,
+        game="oncehuman",
+        command_key="oncehuman_sync",
+        mode=mode.value if mode else "full",
+    )
+
+
+bot.tree.add_command(oncehuman_group)
+
+# ---------------------------------------------------------------- game data refresh
+
+
+async def run_game_data_command(interaction: discord.Interaction, *, game: str, command_key: str, mode: str) -> None:
+    """Shared body for the per-game and cross-game refresh commands."""
+    if not await ensure_interaction_command_access(interaction, command_key):
+        return
+    entry = GAME_DATA.get(game)
+    if entry is None:
+        await reply_ephemeral(interaction, f"Unknown game `{game}`.")
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await asyncio.to_thread(GAME_DATA.refresh, entry, mode)
+    if mode == "check":
+        changed = bool(result.get("changed"))
+        detail = f"upstream marker `{result.get('marker') or 'unknown'}`"
+        previous = str(result.get("previous") or "")
+        if previous and previous != result.get("marker"):
+            detail += f" (was `{previous}`)"
+        if result.get("error"):
+            detail += f" — error: {result['error']}"
+        verdict = "🔄 upstream changed — refresh with mode Auto or Full" if changed else "✅ no upstream change detected"
+        snapshot = GAME_DATA.snapshot(entry)
+        state = format_game_data_snapshot(snapshot, GAME_DATA.policy) if snapshot["ready"] else "Not indexed yet."
+        await reply_ephemeral(interaction, f"{entry.emoji} **{entry.label}** check: {verdict}\n{detail}\n{state}", ephemeral=True)
+        await log_interaction(
+            interaction, action=command_key, reason=f"check: {'changed' if changed else 'current'}", success=not result.get("error")
+        )
+        return
+    outcome = result.get("outcome") or {}
+    if outcome.get("status") == "error":
+        await reply_ephemeral(interaction, f"⚠️ {entry.label} refresh failed: {outcome.get('error', 'unknown error')}", ephemeral=True)
+        await log_interaction(interaction, action=command_key, reason=f"{mode}: failed", success=False)
+        return
+    if result.get("skipped"):
+        await reply_ephemeral(
+            interaction,
+            f"{entry.emoji} **{entry.label}**: already current — upstream has not changed since the last index ({result.get('reason', 'up to date')}).",
+            ephemeral=True,
+        )
+        await log_interaction(interaction, action=command_key, reason=f"{mode}: unchanged", success=True)
+        return
+    state = format_game_data_snapshot(GAME_DATA.snapshot(entry), GAME_DATA.policy)
+    await reply_ephemeral(interaction, f"{entry.emoji} **{entry.label}** refreshed ({mode}).\n{state}", ephemeral=True)
+    await log_interaction(
+        interaction, action=command_key, reason=f"{mode}: {stats.get('game_version') or stats.get('latest_revision') or 'ok'}", success=True
+    )
+
+
+gamedata_group = app_commands.Group(name="gamedata", description="Game database refresh control.")
+
+
+@gamedata_group.command(name="status", description="Show every game dataset, its version, age and refresh state.")
+async def gamedata_status(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "gamedata_status"):
+        return
+    await reply_ephemeral(interaction, format_game_data_overview(GAME_DATA))
+    await log_interaction(interaction, action="gamedata_status", reason=", ".join(GAME_DATA.entries), success=True)
+
+
+@gamedata_group.command(name="refresh", description="Refresh game data after a game update (staff).")
+@app_commands.describe(game=GAME_CHOICE_DESCRIPTION, mode=SYNC_MODE_DESCRIPTION)
+@app_commands.choices(
+    game=[app_commands.Choice(name="Palworld", value="palworld"), app_commands.Choice(name="Once Human", value="oncehuman")],
+    mode=SYNC_MODE_CHOICES,
+)
+async def gamedata_refresh(
+    interaction: discord.Interaction, game: app_commands.Choice[str], mode: app_commands.Choice[str] | None = None
+) -> None:
+    await run_game_data_command(
+        interaction,
+        game=game.value,
+        command_key="gamedata_refresh",
+        mode=mode.value if mode else "auto",
+    )
+
+
+bot.tree.add_command(gamedata_group)
+
 bot.tree.add_command(birthday_group)
 bot.tree.add_command(dnd_group)
 register_dnd_commands(
