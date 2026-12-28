@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -303,6 +304,18 @@ def test_upstream_marker_failure_is_silent() -> None:
         raise RuntimeError("boom")
 
     assert MediaWikiClient(fetcher=fetcher).upstream_marker() == ""
+
+
+def test_fresh_refresh_backfills_upstream_marker(tmp_path) -> None:
+    client = FakeClient()
+    store = OnceHumanDatabase(str(tmp_path / "bk.db"), cache_dir=str(tmp_path / "bk_raw"), client=client)
+    payload = _payload()
+    payload["collected_at"] = int(time.time())  # young index, so refresh() treats it as fresh
+    store.build(payload)  # index exists but no marker stored yet
+    assert not store.metadata().get("upstream_marker")
+    result = store.refresh()
+    assert result["status"] == "fresh"
+    assert store.metadata()["upstream_marker"] == "2026-02-01T00:00:00Z"
 
 
 def test_mediawiki_pages_maps_ids_to_titles() -> None:

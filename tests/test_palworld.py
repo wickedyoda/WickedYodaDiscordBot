@@ -379,6 +379,19 @@ def test_refresh_caches_and_reports_fresh(tmp_path) -> None:
     assert len(calls) == 10  # five datasets again on forced refresh
 
 
+def test_fresh_refresh_backfills_upstream_marker(tmp_path) -> None:
+    def fake_fetcher(dataset: str) -> dict:
+        return json.loads(json.dumps(RAW[dataset]))
+
+    store = PalworldDatabase(str(tmp_path / "bm.db"), cache_dir=str(tmp_path / "bm_raw"), fetcher=fake_fetcher)
+    store.build(json.loads(json.dumps(RAW)))  # index exists but carries no marker yet
+    assert not store.metadata().get("upstream_marker")
+    store.upstream_marker = lambda: "etag-backfill"  # type: ignore[method-assign]
+    result = store.refresh()
+    assert result["status"] == "fresh"
+    assert store.metadata()["upstream_marker"] == "etag-backfill"
+
+
 def test_refresh_failure_is_contained(tmp_path) -> None:
     def broken_fetcher(dataset: str) -> dict:
         raise RuntimeError(f"offline for {dataset}")

@@ -589,6 +589,10 @@ class OnceHumanDatabase:
             age = time.time() - int(meta.get("collected_at") or 0)
             if age < max_age:
                 self._status = "ready"
+                if not meta.get("upstream_marker"):
+                    marker = self.upstream_marker()
+                    if marker:
+                        self.set_meta("upstream_marker", marker)
                 return {"status": "fresh", "age_seconds": int(age), **self.stats()}
         try:
             try:
