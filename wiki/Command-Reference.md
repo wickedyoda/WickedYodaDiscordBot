@@ -583,6 +583,78 @@ delivery destination, and repeat schedule.
 
 Cancel one of your active reminders by its ID from `/reminder list`.
 
+## Palworld database
+
+Slash commands backed by a locally cached copy of the Palworld catalogs (Pals,
+items, crafting recipes, active/passive/partner skills and fixed breeding pairs).
+The bot downloads the datasets from [PalSphere](https://palsphere.app) on start-up,
+indexes them into SQLite under `DATA_DIR`, and refreshes them automatically.
+Nothing is fetched per query, so commands keep working offline.
+
+Every reply carries the PalSphere attribution line; the data is licensed for
+non-commercial use with attribution and Palworld itself is © Pocketpair, Inc.
+
+### `/palworld pal`
+
+Look up one Pal: Paldex number, elements, size, rarity, base stats, movement and
+feeding values, work suitability, partner skill, innate passives, learned attacks
+with levels, breeding power and variants. Names are matched exactly, then by
+prefix, substring and fuzzy spelling, and the command offers autocomplete.
+
+Example: `/palworld pal pal:Anubis`
+
+### `/palworld item`
+
+Look up one item: description, category, weight, stack size, sell price, rarity,
+upgrade tiers, its crafting recipe (materials, stations, work amount) and the
+products that consume it.
+
+Example: `/palworld item item:Refined Ingot`
+
+### `/palworld skill`
+
+Look up an active, passive or partner skill: element, power, cooldown, category,
+rank, sources and the Pals that can learn it.
+
+Example: `/palworld skill skill:Dark Laser`
+
+### `/palworld breed`
+
+Predict the offspring for two Pals. Fixed breeding combinations from the game data
+are reported as such; otherwise the closest breeding power to the parents' average
+is used, with a warning when several Pals tie.
+
+Example: `/palworld breed first:Lamball second:Cattiva`
+
+### `/palworld search`
+
+Fuzzy search across Pals, items and skills, grouped by kind.
+
+Example: `/palworld search query:moon`
+
+### `/palworld random`
+
+Shows a random Pal with the full `/palworld pal` breakdown.
+
+### `/palworld info`
+
+Explores game mechanics: `elements`, `work`, `breeding`, `stats`, `commands`,
+`data` (source, game version, license).
+
+### `/palworld status`
+
+Shows the indexed record counts, the game version of the dataset, when it was
+extracted and when the bot last indexed it.
+
+### `/palworld sync`
+
+Moderator-only. Re-downloads every dataset and rebuilds the index immediately.
+Automatic sync runs on start-up and then every six hours (cache is considered
+fresh for seven days).
+
+Environment: `PALWORLD_DATA_URL_TEMPLATE` points the fetcher at a mirror or pinned
+snapshot instead of the public endpoints.
+
 ## Tags
 
 ## `/tags`

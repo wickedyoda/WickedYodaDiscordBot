@@ -136,6 +136,17 @@ WEB_TLS_PORT=8081
 - `/birthday view`
 - `/birthday upcoming`
 - `/birthday remove`
+- `/reminder add`
+- `/reminder list`
+- `/reminder cancel`
+- `/palworld pal`
+- `/palworld item`
+- `/palworld skill`
+- `/palworld breed`
+- `/palworld search`
+- `/palworld random`
+- `/palworld info`
+- `/palworld status`
 - `/leaderboard`
 - `/trivia`
 - `/wouldyourather`
@@ -293,7 +304,10 @@ Security policy and the implemented control baseline are documented in
 
 ## Licence
 
-This project is licensed under the **GNU General Public License v3.0**
+This project is licensed under the **GNU General Public License v3.0** (code only). The Palworld catalog data used by the `/palworld`
+commands is downloaded at runtime from **PalSphere** (https://palsphere.app) and is
+not redistributed with this repository; it is licensed for non-commercial use with
+attribution, and Palworld is © Pocketpair, Inc.
 (`GPL-3.0`). The full text is in [`LICENSE`](LICENSE).
 
 ```text

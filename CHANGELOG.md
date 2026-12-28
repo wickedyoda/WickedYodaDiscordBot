@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added the Palworld database commands `/palworld pal`, `item`, `skill`, `breed`, `search`,
+  `random`, `info`, `status` and `sync`. Data is fetched from PalSphere on start-up, cached as SQLite in
+  `DATA_DIR`, refreshed automatically, and fuzzy-matched with slash-command autocomplete.
+
+## Unreleased
+
 - Added persistent `/reminder add`, `/reminder list`, and `/reminder cancel` commands with relative delays, optional channel/DM delivery, daily/weekly repetition, SQLite persistence, restart-safe scheduling, and per-user limits.
 
 ## moderation-webgui-2026-12-24

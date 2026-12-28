@@ -57,6 +57,17 @@ from app.moderation_ext import (
     parse_iso,
     url_allowed,
 )
+from app.palworld import (
+    INFO_TOPICS,
+    PalworldDatabase,
+    format_breed,
+    format_info,
+    format_item,
+    format_pal,
+    format_search,
+    format_skill,
+    format_stats,
+)
 from app.reaction_role_web_callbacks import ReactionRolesWebCallbacks
 from app.reaction_roles import (
     MenuEmojiError,
@@ -4129,6 +4140,9 @@ COOKIE_STORE = CookieStore(ACTION_DB_PATH)
 ACHIEVEMENT_STORE = AchievementStore(ACTION_DB_PATH)
 TRANSLATION_STORE = TranslationStore(ACTION_DB_PATH)
 REMINDER_STORE = ReminderStore(ACTION_DB_PATH)
+PALWORLD_DB = PalworldDatabase(os.path.join(ACTIONS_DIR, "palworld.db"))
+PALWORLD_SYNC_SECONDS = 6 * 60 * 60
+PALWORLD_RETRY_SECONDS = 15 * 60
 
 
 async def resolve_member_activity_members_async(guild_id: int, user_ids: list[int]) -> dict[int, discord.Member]:
@@ -5751,6 +5765,7 @@ class ModerationBot(commands.Bot):
         self.youtube_monitor_task: asyncio.Task | None = None
         self.tempban_task: asyncio.Task | None = None
         self.reminder_task: asyncio.Task | None = None
+        self.palworld_task: asyncio.Task | None = None
         self.member_activity_backfill_task: asyncio.Task | None = None
         self.web_channel_options: list[dict] = []
         self.web_role_options: list[dict] = []
@@ -5904,6 +5919,8 @@ class ModerationBot(commands.Bot):
             self.tempban_task = self.loop.create_task(self.tempban_sweeper_loop(), name="tempban-sweeper")
         if self.reminder_task is None or self.reminder_task.done():
             self.reminder_task = self.loop.create_task(self.reminder_loop(), name="reminder-loop")
+        if self.palworld_task is None or self.palworld_task.done():
+            self.palworld_task = self.loop.create_task(self.palworld_sync_loop(), name="palworld-sync")
 
     async def tempban_sweeper_loop(self) -> None:
         """Lift temporary bans whose expiry has passed; one pass per minute."""
@@ -5947,6 +5964,28 @@ class ModerationBot(commands.Bot):
             except Exception:
                 logger.exception("Temporary ban sweeper failed")
             await asyncio.sleep(60)
+
+    async def palworld_sync_loop(self) -> None:
+        """Download and index the Palworld datasets, then keep the index fresh."""
+        while not self.is_closed():
+            try:
+                result = await asyncio.to_thread(PALWORLD_DB.refresh)
+                if result.get("status") in ("ok", "fresh"):
+                    logger.info(
+                        "Palworld database ready: %s pals, %s items, %s skills (game %s)",
+                        result.get("pals"),
+                        result.get("items"),
+                        result.get("skills"),
+                        result.get("game_version", "?"),
+                    )
+                    wait_seconds = PALWORLD_SYNC_SECONDS
+                else:
+                    logger.warning("Palworld sync failed: %s", result.get("error", "unknown"))
+                    wait_seconds = PALWORLD_RETRY_SECONDS
+            except Exception:
+                logger.exception("Palworld sync crashed")
+                wait_seconds = PALWORLD_RETRY_SECONDS
+            await asyncio.sleep(wait_seconds)
 
     async def reminder_loop(self) -> None:
         """Fire reminders whose time has come; one pass every 30 seconds."""
@@ -8375,6 +8414,229 @@ async def reminder_cancel(
 
 
 bot.tree.add_command(reminder_group)
+
+palworld_group = app_commands.Group(name="palworld", description="Palworld Pals, items, skills and breeding database.")
+
+PALWORLD_INFO_CHOICES = [app_commands.Choice(name=key.title(), value=key) for key in INFO_TOPICS]
+
+
+def palworld_choices(table: str, current: str, limit: int = 25) -> list[app_commands.Choice[str]]:
+    """Autocomplete names from a Palworld catalog; empty while the index is loading."""
+    if not PALWORLD_DB.ready():
+        return []
+    try:
+        names = PALWORLD_DB.suggestions(table, current or "", limit)
+    except sqlite3.Error:
+        return []
+    choices: list[app_commands.Choice[str]] = []
+    seen: set[str] = set()
+    for name in names:
+        label = str(name)[:100]
+        if not label or label.casefold() in seen:
+            continue
+        seen.add(label.casefold())
+        choices.append(app_commands.Choice(name=label, value=label))
+    return choices[:limit]
+
+
+async def require_palworld_ready(interaction: discord.Interaction) -> bool:
+    """Reply with a status note when the Palworld index is unavailable."""
+    if PALWORLD_DB.ready():
+        return True
+    detail = PALWORLD_DB.status_detail or "the index is still building"
+    await reply_ephemeral(
+        interaction,
+        f"🐾 The Palworld database is not available yet ({detail}). It retries automatically — try again in a minute.",
+    )
+    return False
+
+
+async def palworld_not_found(interaction: discord.Interaction, table: str, query: str, emoji: str) -> None:
+    hints = await asyncio.to_thread(PALWORLD_DB.suggestions, table, query, 3)
+    if hints:
+        listing = ", ".join(f"**{name}**" for name in hints)
+        await reply_ephemeral(interaction, f"{emoji} No match for `{query}`. Did you mean {listing}?")
+    else:
+        await reply_ephemeral(interaction, f"{emoji} No match for `{query}`. Try `/palworld search`.")
+
+
+@palworld_group.command(name="pal", description="Look up a Pal: elements, stats, work suitability, skills, breeding power.")
+@app_commands.describe(pal="Pal name (small typos are fine)")
+async def palworld_pal(interaction: discord.Interaction, pal: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_pal"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    entry = await asyncio.to_thread(PALWORLD_DB.get_pal, pal)
+    if entry is None:
+        await palworld_not_found(interaction, "pals", pal, "🐾")
+        await log_interaction(interaction, action="palworld_pal", reason=f"not found: {truncate_log_text(pal)}", success=False)
+        return
+    skills = await asyncio.to_thread(PALWORLD_DB.pal_skill_list, entry["codename"])
+    await reply_ephemeral(interaction, format_pal(entry, skills))
+    await log_interaction(interaction, action="palworld_pal", reason=entry["name"], success=True)
+
+
+@palworld_pal.autocomplete("pal")
+async def palworld_pal_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return palworld_choices("pals", current)
+
+
+@palworld_group.command(name="item", description="Look up an item: description, crafting recipe and where it is used.")
+@app_commands.describe(item="Item name (small typos are fine)")
+async def palworld_item(interaction: discord.Interaction, item: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_item"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    entry = await asyncio.to_thread(PALWORLD_DB.get_item, item)
+    if entry is None:
+        await palworld_not_found(interaction, "items", item, "🧱")
+        await log_interaction(interaction, action="palworld_item", reason=f"not found: {truncate_log_text(item)}", success=False)
+        return
+    recipe = await asyncio.to_thread(PALWORLD_DB.item_recipe, entry["id"])
+    usage_rows = await asyncio.to_thread(PALWORLD_DB.item_usage, entry["id"])
+    usage = usage_rows[0] if usage_rows else None
+    await reply_ephemeral(interaction, format_item(entry, recipe, usage))
+    await log_interaction(interaction, action="palworld_item", reason=entry["name"], success=True)
+
+
+@palworld_item.autocomplete("item")
+async def palworld_item_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return palworld_choices("items", current)
+
+
+@palworld_group.command(name="skill", description="Look up an active, passive or partner skill and who can learn it.")
+@app_commands.describe(skill="Skill name (small typos are fine)")
+async def palworld_skill(interaction: discord.Interaction, skill: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_skill"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    entry = await asyncio.to_thread(PALWORLD_DB.get_skill, skill)
+    if entry is None:
+        await palworld_not_found(interaction, "skills", skill, "⚡")
+        await log_interaction(interaction, action="palworld_skill", reason=f"not found: {truncate_log_text(skill)}", success=False)
+        return
+    pals, total = await asyncio.to_thread(PALWORLD_DB.skill_pals, entry["key"])
+    await reply_ephemeral(interaction, format_skill(entry, pals, total))
+    await log_interaction(interaction, action="palworld_skill", reason=entry["name"], success=True)
+
+
+@palworld_skill.autocomplete("skill")
+async def palworld_skill_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return palworld_choices("skills", current)
+
+
+@palworld_group.command(name="breed", description="Predict the offspring of two Pals from breeding power and fixed pairs.")
+@app_commands.describe(first="First parent", second="Second parent")
+async def palworld_breed(interaction: discord.Interaction, first: str, second: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_breed"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    result = await asyncio.to_thread(PALWORLD_DB.breed, first, second)
+    await reply_ephemeral(interaction, format_breed(result))
+    await log_interaction(
+        interaction,
+        action="palworld_breed",
+        reason=f"{truncate_log_text(first)} x {truncate_log_text(second)} -> {result.get('child', result.get('status'))}",
+        success=result.get("status") in ("unique", "rank"),
+    )
+
+
+@palworld_breed.autocomplete("first")
+async def palworld_breed_first_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return palworld_choices("pals", current)
+
+
+@palworld_breed.autocomplete("second")
+async def palworld_breed_second_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    return palworld_choices("pals", current)
+
+
+@palworld_group.command(name="search", description="Search Pals, items and skills by name.")
+@app_commands.describe(query="Word or partial name to look for")
+async def palworld_search(interaction: discord.Interaction, query: str) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_search"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    needle = query.strip()
+    if not needle:
+        await reply_ephemeral(interaction, "Give me something to search for.")
+        return
+    results = await asyncio.to_thread(PALWORLD_DB.search, needle)
+    text = format_search(results, needle)
+    if text is None:
+        await reply_ephemeral(interaction, f"🔎 Nothing in the Palworld catalog matches `{truncate_log_text(needle)}`.")
+        await log_interaction(interaction, action="palworld_search", reason=f"no match: {truncate_log_text(needle)}", success=False)
+        return
+    await reply_ephemeral(interaction, text)
+    await log_interaction(interaction, action="palworld_search", reason=truncate_log_text(needle), success=True)
+
+
+@palworld_group.command(name="random", description="Surface a random Pal.")
+async def palworld_random(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_random"):
+        return
+    if not await require_palworld_ready(interaction):
+        return
+    entry = await asyncio.to_thread(PALWORLD_DB.random_pal)
+    if entry is None:
+        await reply_ephemeral(interaction, "🐾 The Palworld index is empty right now.")
+        return
+    skills = await asyncio.to_thread(PALWORLD_DB.pal_skill_list, entry["codename"])
+    await reply_ephemeral(interaction, format_pal(entry, skills))
+    await log_interaction(interaction, action="palworld_random", reason=entry["name"], success=True)
+
+
+@palworld_group.command(name="info", description="How Palworld systems work (elements, work, breeding, stats).")
+@app_commands.describe(topic="Topic to explain")
+@app_commands.choices(topic=PALWORLD_INFO_CHOICES)
+async def palworld_info(interaction: discord.Interaction, topic: app_commands.Choice[str]) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_info"):
+        return
+    await reply_ephemeral(interaction, format_info(topic.value, PALWORLD_DB))
+    await log_interaction(interaction, action="palworld_info", reason=topic.value, success=True)
+
+
+@palworld_group.command(name="status", description="Show the Palworld database version, record counts and sync state.")
+async def palworld_status(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_status"):
+        return
+    info = await asyncio.to_thread(PALWORLD_DB.stats)
+    if not info.get("ready"):
+        await reply_ephemeral(
+            interaction,
+            f"🐾 Palworld database not ready (status: `{PALWORLD_DB.status}`; {PALWORLD_DB.status_detail or 'sync pending'}).",
+        )
+        return
+    await reply_ephemeral(interaction, format_stats(info))
+    await log_interaction(interaction, action="palworld_status", reason=f"game {info.get('game_version')}", success=True)
+
+
+@palworld_group.command(name="sync", description="Re-download the Palworld datasets and rebuild the index (staff).")
+async def palworld_sync(interaction: discord.Interaction) -> None:
+    if not await ensure_interaction_command_access(interaction, "palworld_sync"):
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    result = await asyncio.to_thread(PALWORLD_DB.refresh, force=True)
+    if result.get("status") == "error":
+        await reply_ephemeral(interaction, f"⚠️ Palworld sync failed: {result.get('error', 'unknown error')}", ephemeral=True)
+        await log_interaction(interaction, action="palworld_sync", reason="failed", success=False)
+        return
+    info = await asyncio.to_thread(PALWORLD_DB.stats)
+    await reply_ephemeral(interaction, "🔄 Re-indexed.\n" + format_stats(info), ephemeral=True)
+    await log_interaction(
+        interaction,
+        action="palworld_sync",
+        reason=f"{info.get('pals')} pals, {info.get('items')} items, game {info.get('game_version')}",
+        success=True,
+    )
+
+
+bot.tree.add_command(palworld_group)
 bot.tree.add_command(birthday_group)
 bot.tree.add_command(dnd_group)
 register_dnd_commands(

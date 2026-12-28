@@ -64,6 +64,7 @@ This page documents the main environment variables used by the bot and web GUI.
 * `OLLAMA_BASE_URL`
 * `OLLAMA_MODEL`
 * `OLLAMA_TIMEOUT_SECONDS`
+* `PALWORLD_DATA_URL_TEMPLATE` - optional mirror or pinned snapshot for the Palworld datasets used by `/palworld`. A `{dataset}` placeholder is substituted with `species`, `items`, `recipes`, `skills` and `breeding-unique`; without the placeholder `/{dataset}.json` is appended. The public PalSphere endpoints remain as fallback.
 
 ## Feeds and automation
 
