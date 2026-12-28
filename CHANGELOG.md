@@ -2,12 +2,18 @@
 
 ## Unreleased
 
+- Added the Once Human database commands `/oncehuman deviation`, `weapon`, `armor`, `item`, `npc`,
+  `location`, `search`, `random`, `info`, `status` and `sync`, indexed from the community wiki's
+  infobox templates with autocomplete, fuzzy lookup and CC BY-SA attribution.
+- Added a shared game-data refresh controller: cheap upstream probes (dataset ETag for Palworld,
+  newest wiki revision for Once Human), `auto` / `check` / `full` modes on `/palworld sync`,
+  `/oncehuman sync` and the new `/gamedata status` / `/gamedata refresh` commands, a **Game Data**
+  page in the web admin, and `GAME_DATA_AUTO_REFRESH` / `GAME_DATA_CHECK_MINUTES` /
+  `GAME_DATA_MAX_AGE_DAYS` environment controls.
+- Added `fuzz/fuzz_oncehuman.py` and wired it into the fuzz workflow.
 - Added the Palworld database commands `/palworld pal`, `item`, `skill`, `breed`, `search`,
   `random`, `info`, `status` and `sync`. Data is fetched from PalSphere on start-up, cached as SQLite in
   `DATA_DIR`, refreshed automatically, and fuzzy-matched with slash-command autocomplete.
-
-## Unreleased
-
 - Added persistent `/reminder add`, `/reminder list`, and `/reminder cancel` commands with relative delays, optional channel/DM delivery, daily/weekly repetition, SQLite persistence, restart-safe scheduling, and per-user limits.
 
 ## moderation-webgui-2026-12-24

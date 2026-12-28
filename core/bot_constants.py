@@ -191,6 +191,71 @@ COMMAND_PERMISSION_METADATA: dict[str, dict[str, str]] = {
         "description": "Rebuild the Palworld index",
         "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
     },
+    "oncehuman_deviation": {
+        "label": "/oncehuman deviation",
+        "description": "Look up a Deviation",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_weapon": {
+        "label": "/oncehuman weapon",
+        "description": "Look up a weapon",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_armor": {
+        "label": "/oncehuman armor",
+        "description": "Look up armor or a set",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_item": {
+        "label": "/oncehuman item",
+        "description": "Look up an item, material, ammo or mod",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_npc": {
+        "label": "/oncehuman npc",
+        "description": "Look up an NPC, merchant or enemy",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_location": {
+        "label": "/oncehuman location",
+        "description": "Look up a location",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_search": {
+        "label": "/oncehuman search",
+        "description": "Search all Once Human catalogs",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_random": {
+        "label": "/oncehuman random",
+        "description": "Show a random Once Human record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_info": {
+        "label": "/oncehuman info",
+        "description": "Explain Once Human mechanics",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_status": {
+        "label": "/oncehuman status",
+        "description": "Show Once Human index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "oncehuman_sync": {
+        "label": "/oncehuman sync",
+        "description": "Refresh the Once Human index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "gamedata_status": {
+        "label": "/gamedata status",
+        "description": "Show all game datasets and refresh state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gamedata_refresh": {
+        "label": "/gamedata refresh",
+        "description": "Refresh a game dataset",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
     "shorten": {"label": "/shorten", "description": "Create short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "expand": {"label": "/expand", "description": "Expand short URL", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},
     "uptime": {"label": "/uptime", "description": "Uptime monitor summary", "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC},

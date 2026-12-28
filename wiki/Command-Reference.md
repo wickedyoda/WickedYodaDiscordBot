@@ -655,6 +655,115 @@ fresh for seven days).
 Environment: `PALWORLD_DATA_URL_TEMPLATE` points the fetcher at a mirror or pinned
 snapshot instead of the public endpoints.
 
+## Once Human database
+
+Slash commands backed by an index of the community Once Human wiki
+(https://once-human.fandom.com), read through its MediaWiki API and the structured
+`{{Infobox …}}` templates on each page. The bot ingests every article on start-up,
+indexes roughly 2,000 records into SQLite under `DATA_DIR`, and refreshes on the
+shared game-data schedule. Queries never hit the network, so commands keep working
+offline.
+
+Wiki text is CC BY-SA: extracts stay short, every reply links the source page and
+carries the attribution line, and the dumps are cached at runtime rather than
+shipped inside the repository. Once Human is © Starline Studio / NetEase Games.
+
+### `/oncehuman deviation`
+
+Look up a Deviation: type and utility, the item it produces, what it unlocks,
+environment needs (electricity, crops, music, red light, high temperature, toys),
+variants and the article summary.
+
+Example: `/oncehuman deviation query:Ice Pot`
+
+### `/oncehuman weapon`
+
+Weapon records: class, rarity, blueprint style, damage, fire rate, magazine size,
+weakspot bonus, crit rate/damage, durability, weight and the keyword feature list.
+
+Example: `/oncehuman weapon query:AUG`
+
+### `/oncehuman armor`
+
+Armor piece or set: slot, rarity, style, HP range across tiers, pollution
+resistance, psi intensity, durability and set features.
+
+Example: `/oncehuman armor query:Agent Set`
+
+### `/oncehuman item`
+
+Any item, material, food, ammo, tool or mod: type, category, rarity, stack size,
+weight, durability, sell prices, tradeability and which loot sources carry it.
+
+Example: `/oncehuman item query:Acorn`
+
+### `/oncehuman npc`
+
+Characters, merchants and enemies: role type, the settlement they hang around and
+map coordinates.
+
+Example: `/oncehuman npc query:Claire`
+
+### `/oncehuman location`
+
+Settlements, strongholds and points of interest with region and coordinates.
+
+Example: `/oncehuman location query:Abandoned Farm`
+
+### `/oncehuman search`
+
+Fuzzy search across every catalog at once, grouped by kind.
+
+Example: `/oncehuman search query:crystal`
+
+### `/oncehuman random`, `/oncehuman info`, `/oncehuman status`
+
+A random record, mechanic explainers (`deviations`, `blueprints`, `gear`,
+`pollution`, `scenarios`, `commands`, `data`), and the index size plus the wiki
+revision marker currently loaded.
+
+### `/oncehuman sync`
+
+Moderator-only refresh of the Once Human index, with the shared
+[game data refresh modes](#game-data-refresh).
+
+## Game data refresh
+
+The Palworld and Once Human indexes share one refresh controller
+(`app/gamedata.py`), so the same three modes are available everywhere a game
+dataset can be refreshed:
+
+- **auto** – probe the upstream source and rebuild only when it changed or the
+  index is older than the policy
+- **check** – compare the upstream marker with the indexed one and report, never
+  rebuild
+- **full** – re-download everything and rebuild right now
+
+Probes are deliberately cheap: Palworld compares the `ETag` / `Last-Modified`
+header of the dataset endpoint, Once Human reads the newest wiki revision
+timestamp via `recentchanges`. A game update therefore triggers a rebuild on the
+next scheduled check without downloading anything first.
+
+Commands:
+
+- `/palworld sync mode:<auto|check|full>` and `/oncehuman sync mode:<auto|check|full>` (moderator)
+- `/gamedata status` – one panel for both datasets: records, game version or wiki
+  revision, index age, stale flag and the last refresh outcome
+- `/gamedata refresh game:<palworld|oncehuman> mode:<auto|check|full>` (moderator)
+
+Web admin: **Game Data** (`/admin/gamedata`) shows the same panels with
+`Check upstream`, `Auto refresh` and `Full rebuild` buttons; rebuilds run in the
+background so the page never hangs, and each action is written to the admin action
+history.
+
+Environment:
+
+- `GAME_DATA_AUTO_REFRESH` – `false` disables the scheduled rebuilds (the first
+  build still runs when an index is missing)
+- `GAME_DATA_CHECK_MINUTES` – how often the loop probes upstream (default 60)
+- `GAME_DATA_MAX_AGE_DAYS` – rebuild regardless of probe results once the index is
+  older than this (default 7)
+
 ## Tags
 
 ## `/tags`

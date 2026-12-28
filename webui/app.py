@@ -2074,6 +2074,8 @@ def create_app(
     manage_discourse: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_translation_settings: Callable[[int], dict] | None = None,
     manage_translation_settings: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
+    get_game_data: Callable[[], dict] | None = None,
+    refresh_game_data: Callable[[str, str, str], dict] | None = None,
 ) -> Flask:
     app = Flask(__name__)
     _ensure_users_table(db_path)
@@ -2741,6 +2743,21 @@ def create_app(
         if not callable(refresh_spicy_prompts):
             return {"ok": False, "error": "Spicy Prompts refresh callback is not configured."}
         return refresh_spicy_prompts(actor)
+
+    def _call_get_game_data() -> dict:
+        if not callable(get_game_data):
+            return {"ok": False, "error": "Game data callback is not configured.", "games": [], "policy": {}}
+        payload = get_game_data()
+        return (
+            payload
+            if isinstance(payload, dict)
+            else {"ok": False, "error": "Game data callback returned no data.", "games": [], "policy": {}}
+        )
+
+    def _call_refresh_game_data(actor: str, game: str, mode: str) -> dict:
+        if not callable(refresh_game_data):
+            return {"ok": False, "error": "Game data refresh callback is not configured."}
+        return refresh_game_data(actor, game, mode)
 
     def _call_request_restart(actor: str) -> dict:
         if not callable(request_restart):
@@ -5247,6 +5264,47 @@ def create_app(
             selected_dnd_category_id=selected_dnd_category_id,
         )
 
+    @app.route("/admin/gamedata", methods=["GET", "POST"])
+    @login_required
+    def gamedata_page():
+        result: dict | None = None
+        if request.method == "POST":
+            if not _current_user_can_manage_guild():
+                return _reject_read_only_write("gamedata_page")
+            actor = str(session.get("user", "")).strip().lower()
+            game = str(request.form.get("game", "")).strip()
+            mode = str(request.form.get("mode", "auto")).strip()
+            result = _call_refresh_game_data(actor, game, mode)
+        payload = _call_get_game_data()
+        games = [item for item in (payload.get("games") or []) if isinstance(item, dict)]
+        for item in games:
+            counts = item.get("counts") or {}
+            item["count_list"] = [
+                {"label": key.replace("_", " ").title(), "value": f"{value:,}"}
+                for key, value in sorted(counts.items(), key=lambda kv: -kv[1])
+                if isinstance(value, int)
+            ]
+            extra = item.get("extra") or {}
+            kinds = extra.get("kinds") or {}
+            if isinstance(kinds, dict) and kinds:
+                item["count_list"] = [
+                    {"label": str(k).title(), "value": f"{v:,}"} for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])
+                ] + item["count_list"]
+            age = item.get("age_seconds")
+            item["age_label"] = (
+                "never" if not age else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
+            )
+        return _render_page(
+            "gamedata",
+            "Game Data",
+            games=games,
+            data_policy=payload.get("policy") or {},
+            ok=bool(payload.get("ok")),
+            error=str(payload.get("error") or ""),
+            result=result,
+            history=payload.get("history") or {},
+        )
+
     @app.route("/admin/moderation", methods=["GET", "POST"])
     @login_required
     def moderation():
@@ -6118,6 +6176,8 @@ def start_web_admin(
     manage_discourse: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
     get_translation_settings: Callable[[int], dict] | None = None,
     manage_translation_settings: Callable[[dict, str, int], dict] | Callable[[dict, str], dict] | None = None,
+    get_game_data: Callable[[], dict] | None = None,
+    refresh_game_data: Callable[[str, str, str], dict] | None = None,
     host: str = "127.0.0.1",
     port: int = 8081,
     ssl_context: str | tuple[str, str] | None = None,
@@ -6168,6 +6228,8 @@ def start_web_admin(
         manage_discourse=manage_discourse,
         get_translation_settings=get_translation_settings,
         manage_translation_settings=manage_translation_settings,
+        get_game_data=get_game_data,
+        refresh_game_data=refresh_game_data,
     )
 
     def run() -> None:
