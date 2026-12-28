@@ -264,6 +264,9 @@ def format_snapshot(snapshot: dict, policy: RefreshPolicy) -> str:
         )
     )
     lines.append(f"Last refresh action: {snapshot['last_action']} → {snapshot['last_result'] or '—'}")
+    marker = str(snapshot.get("upstream_known") or "").strip('"')
+    if marker:
+        lines.append(f"Upstream marker: `{marker[:60]}`")
     return "\n".join(lines)
 
 
