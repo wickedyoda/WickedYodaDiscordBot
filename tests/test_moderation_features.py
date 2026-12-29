@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -131,3 +132,10 @@ def test_bot_registers_the_new_moderation_commands() -> None:
         assert name in tree_names, name
         assert COMMAND_PERMISSION_METADATA[name]["default_policy"] == "moderator"
     assert hasattr(bot_module.bot, "tempban_sweeper_loop")
+
+
+def test_parse_duration_is_linear_on_long_digit_runs() -> None:
+    start = time.perf_counter()
+    assert parse_duration("0" * 20000) is None
+    assert parse_duration("9" * 3000 + "d") == 86400 * int("9" * 3000)
+    assert time.perf_counter() - start < 1.0
