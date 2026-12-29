@@ -22,7 +22,7 @@ committed to this repository or baked into the Docker image.
 | `/arkse` | [ARK Wiki](https://ark.fandom.com) (`api.php`) | [CC BY-NC-SA](https://www.fandom.com/licensing) | creature, weapon, armor, structure, consumable, resource, item |
 | `/arksa` | shares the [ARK Wiki](https://ark.fandom.com) catalog with `/arkse` | [CC BY-NC-SA](https://www.fandom.com/licensing) | same as `/arkse` |
 | `/repo` | [R.E.P.O. Wiki](https://repogame.fandom.com) (`api.php`) | [CC BY-SA](https://www.fandom.com/licensing) | enemy, location, valuable, item |
-| `/civ6` | [Civilization Wiki](https://civilization.fandom.com) (`api.php`) | [CC BY-SA](https://civilization.fandom.com/wiki/Civilization:Copyrights) | leader, civilization, unit, building, wonder, district, technology, civic, government, resource |
+| `/civ6` | [Civilization Wiki](https://civilization.fandom.com) (`api.php`) | [CC BY-SA](https://www.fandom.com/licensing) | leader, civilization, unit, building, wonder, district, technology, civic, government, resource |
 
 ### Credits and sources
 
