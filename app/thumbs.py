@@ -13,6 +13,7 @@ Pure stdlib so the sync is unit-testable with an injected client and downloader.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -99,6 +100,30 @@ def register_thumb_sources(conn: sqlite3.Connection, sources: Mapping[str, str])
         )
 
 
+def sources_from_entities(conn: sqlite3.Connection) -> dict[str, str]:
+    """Image sources read back from the stored record fields.
+
+    Used to seed an index that was built before the thumbnail cache existed, so a
+    backfill never needs a fresh wiki download.
+    """
+    out: dict[str, str] = {}
+    try:
+        rows = conn.execute("SELECT title, fields FROM entities").fetchall()
+    except sqlite3.Error:
+        return out
+    for row in rows:
+        try:
+            fields = json.loads(row["fields"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(fields, dict):
+            continue
+        name = image_file_name(fields)
+        if name:
+            out[str(row["title"])] = name
+    return out
+
+
 def pending_thumbs(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     try:
         rows = conn.execute("SELECT title, source FROM thumbs WHERE file IS NULL ORDER BY title").fetchall()
@@ -161,6 +186,8 @@ def sync_thumbnails(
     conn = db._connect()
     with db._lock:
         ensure_thumb_table(conn)
+        if not conn.execute("SELECT COUNT(*) AS n FROM thumbs").fetchone()["n"]:
+            register_thumb_sources(conn, sources_from_entities(conn))
         pending = pending_thumbs(conn)
         cached = cached_count(conn)
     if not pending:

@@ -221,3 +221,16 @@ def test_bot_attaches_the_thumbnail_only_when_it_is_cached(tmp_path) -> None:
     attachment = bot.wiki_thumb_file(db, entity)
     assert attachment is not None
     assert attachment.filename == "thumb.png"
+
+
+def test_sync_backfills_an_index_built_before_the_cache_existed(tmp_path) -> None:
+    db = _db(tmp_path)
+    db.build(PAYLOAD)
+    # Emulate a pre-feature index: entities present, thumbnails table gone.
+    conn = db._connect()
+    with conn:
+        conn.execute("DROP TABLE thumbs")
+
+    pending = thumbs.sync_thumbnails(db, client=_Client(), downloader=lambda url: b"img")
+    assert pending["stored"] == 1 and pending["cached"] == 1
+    assert db.thumb_path({"title": "Nyx"}) is not None
