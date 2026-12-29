@@ -134,7 +134,7 @@ def _download(url: str, timeout: float = HTTP_TIMEOUT_SECONDS) -> bytes:
 
 
 def _safe_name(source: str, width: int, ext: str) -> str:
-    digest = hashlib.sha1(f"{source.lower()}|{width}".encode()).hexdigest()[:24]
+    digest = hashlib.sha1(f"{source.lower()}|{width}".encode(), usedforsecurity=False).hexdigest()[:24]
     return digest + ext
 
 
@@ -168,12 +168,14 @@ def sync_thumbnails(
 
     wanted = sorted({source for _, source in pending})
     info: dict[str, dict] = {}
+    api_error = ""
     for start in range(0, len(wanted), BATCH_FILES):
         batch = wanted[start : start + BATCH_FILES]
         try:
             info.update(client.imageinfo(batch, width=width) or {})
-        except Exception:  # noqa: BLE001 - retry on the next rebuild
-            continue
+        except Exception as exc:  # noqa: BLE001 - the rest stays pending for the next rebuild
+            api_error = str(exc)[:160]
+            break
 
     jobs: list[tuple[str, str, str, str]] = []
     unresolved: list[str] = []
@@ -212,13 +214,12 @@ def sync_thumbnails(
         return title, name
 
     stored: list[tuple[str, str]] = []
+    pool_error = ""
     try:
         with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
-            for result in pool.map(_job, jobs):
-                if result:
-                    stored.append(result)
-    except Exception:  # noqa: BLE001 - keep whatever landed
-        pass
+            stored = [result for result in pool.map(_job, jobs) if result]
+    except Exception as exc:  # noqa: BLE001 - keep whatever landed
+        pool_error = str(exc)[:160]
 
     if stored:
         now = int(time.time())
@@ -227,12 +228,15 @@ def sync_thumbnails(
                 "UPDATE thumbs SET file = ?, width = ?, fetched_at = ? WHERE title = ?",
                 [(name, width, now, title) for title, name in stored],
             )
-    return {
+    result: dict[str, Any] = {
         "status": "ok",
         "stored": len(stored),
         "missing": len(pending) - len(stored),
         "cached": cached + len(stored),
     }
+    if api_error or pool_error:
+        result["error"] = api_error or pool_error
+    return result
 
 
 def thumb_path(db: Any, title: str) -> str | None:
