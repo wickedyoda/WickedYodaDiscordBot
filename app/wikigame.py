@@ -91,7 +91,7 @@ R6S = GameSpec(
     api_url="https://rainbowsix.fandom.com/api.php",
     page_base="https://rainbowsix.fandom.com/wiki/",
     attribution=(
-        "Data: [Rainbow Six Wiki](https://rainbowsix.fandom.com), CC BY-SA (unofficial; Tom Clancy's Rainbow Six Siege © Ubisoft)"
+        "Data: [Rainbow Six Wiki](<https://rainbowsix.fandom.com>), CC BY-SA (unofficial; Tom Clancy's Rainbow Six Siege © Ubisoft)"
     ),
     kinds=(
         KindSpec(
@@ -135,7 +135,7 @@ GTAV = GameSpec(
     emoji="🚗",
     api_url="https://gta.fandom.com/api.php",
     page_base="https://gta.fandom.com/wiki/",
-    attribution=("Data: [GTA Wiki](https://gta.fandom.com), CC BY-SA (unofficial; Grand Theft Auto V © Rockstar Games)"),
+    attribution=("Data: [GTA Wiki](<https://gta.fandom.com>), CC BY-SA (unofficial; Grand Theft Auto V © Rockstar Games)"),
     kinds=(
         KindSpec(
             "vehicle", "Vehicle", "Vehicles", "🚗", categories=("Vehicles in GTA V",), templates=("infobox vehicle",), subcategories=True
@@ -186,7 +186,7 @@ SKYRIM = GameSpec(
     api_url="https://elderscrolls.fandom.com/api.php",
     page_base="https://elderscrolls.fandom.com/wiki/",
     attribution=(
-        "Data: [The Elder Scrolls Wiki](https://elderscrolls.fandom.com), CC BY-SA "
+        "Data: [The Elder Scrolls Wiki](<https://elderscrolls.fandom.com>), CC BY-SA "
         "(unofficial; The Elder Scrolls V: Skyrim © Bethesda Softworks)"
     ),
     kinds=(
@@ -246,7 +246,7 @@ ARKSE = GameSpec(
     emoji="🦖",
     api_url="https://ark.fandom.com/api.php",
     page_base="https://ark.fandom.com/wiki/",
-    attribution=("Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA (unofficial; ARK: Survival Evolved © Studio Wildcard)"),
+    attribution=("Data: [ARK Wiki](<https://ark.fandom.com>), CC BY-NC-SA (unofficial; ARK: Survival Evolved © Studio Wildcard)"),
     kinds=(
         KindSpec("creature", "Creature", "Creatures", "🦖", categories=("Creatures",), templates=("infobox creature",)),
         KindSpec("weapon", "Weapon", "Weapons", "⚔️", categories=("Weapons",), templates=("infobox weapon",)),
@@ -265,7 +265,7 @@ ARKSA = GameSpec(
     emoji="🦕",
     api_url="https://ark.fandom.com/api.php",
     page_base="https://ark.fandom.com/wiki/",
-    attribution=("Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA (unofficial; ARK: Survival Ascended © Studio Wildcard)"),
+    attribution=("Data: [ARK Wiki](<https://ark.fandom.com>), CC BY-NC-SA (unofficial; ARK: Survival Ascended © Studio Wildcard)"),
     kinds=ARKSE.kinds,
     note="shares the ARK Wiki catalog with ARK: Survival Evolved (the wiki documents both games together)",
     max_pages=3600,
@@ -277,7 +277,7 @@ REPO = GameSpec(
     emoji="🤖",
     api_url="https://repogame.fandom.com/api.php",
     page_base="https://repogame.fandom.com/wiki/",
-    attribution=("Data: [R.E.P.O. Wiki](https://repogame.fandom.com), CC BY-SA (unofficial; R.E.P.O. © semiwork)"),
+    attribution=("Data: [R.E.P.O. Wiki](<https://repogame.fandom.com>), CC BY-SA (unofficial; R.E.P.O. © semiwork)"),
     kinds=(
         KindSpec("enemy", "Enemy", "Enemies", "👹", categories=("Enemies",), templates=("monster", "enemy", "character")),
         KindSpec("location", "Location", "Locations", "📍", categories=("Locations",), templates=("location",)),
@@ -294,7 +294,7 @@ CIV6 = GameSpec(
     api_url="https://civilization.fandom.com/api.php",
     page_base="https://civilization.fandom.com/wiki/",
     attribution=(
-        "Data: [Civilization Wiki](https://civilization.fandom.com), CC BY-SA (unofficial; Sid Meier's Civilization VI © Firaxis Games/2K)"
+        "Data: [Civilization Wiki](<https://civilization.fandom.com>), CC BY-SA (unofficial; Sid Meier's Civilization VI © Firaxis Games/2K)"
     ),
     kinds=(
         KindSpec("leader", "Leader", "Leaders", "👑", categories=("Leaders (Civ6)",), templates=("leader (civ6)",)),
