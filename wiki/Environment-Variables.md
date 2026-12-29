@@ -95,6 +95,8 @@ This page documents the main environment variables used by the bot and web GUI.
 * `GAME_DATA_MAX_AGE_DAYS` - force a rebuild once an index is older than this, even if upstream looks unchanged (default 7).
 * `GAME_DATA_MONTHLY_REBUILD` - set `false` to disable the automatic full rebuild on the 1st of every month (default on).
 * `GAME_DATA_TIMEZONE` - IANA timezone for the monthly rebuild calendar (default `America/Chicago`).
+* `GAME_DATA_THUMBS` - cache record thumbnails locally during a rebuild (default on); set `false` to skip the download and the disk cost.
+* `GAME_DATA_THUMB_WIDTH` - thumbnail width in pixels (default 128, clamped 48-320).
 * `DATA_DIR` - host bind path for persistent bot data.
 * `LOG_DIR` - host bind path for persistent logs.
 * `WEB_ENV_FILE` - optional path to env file used by the web settings editor.

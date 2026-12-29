@@ -245,6 +245,44 @@ class MediaWikiClient:
         rows = data.get("query", {}).get("recentchanges", [])
         return str(rows[0].get("timestamp") or "") if rows else ""
 
+    def imageinfo(self, file_names: list[str], *, width: int = 128) -> dict[str, dict]:
+        """Thumbnail info for a batch of wiki image names, keyed by ``normalize_name('File:'+name)``.
+
+        Values carry ``url`` (full size), ``thumburl`` (width-scaled rendition),
+        ``width`` and ``size``. Missing or unreadable files are omitted.
+        """
+        names = [str(name).strip() for name in file_names if str(name).strip()]
+        if not names:
+            return {}
+        data = self._fetcher(
+            {
+                "action": "query",
+                "titles": "|".join(f"File:{name}" for name in names),
+                "prop": "imageinfo",
+                "iiprop": "url|size",
+                "iiurlwidth": str(int(width)),
+                "redirects": "1",
+            }
+        )
+        out: dict[str, dict] = {}
+        for page in data.get("query", {}).get("pages", {}).values():
+            if "missing" in page:
+                continue
+            infos = page.get("imageinfo") or []
+            if not infos:
+                continue
+            info = infos[0]
+            key = normalize_name(str(page.get("title") or ""))
+            if not key:
+                continue
+            out[key] = {
+                "url": str(info.get("url") or ""),
+                "thumburl": str(info.get("thumburl") or ""),
+                "width": int(info.get("thumbwidth") or 0),
+                "size": int(info.get("size") or 0),
+            }
+        return out
+
     def pages(self, titles: list[str]) -> dict[str, dict]:
         """Fetch revision content for a batch of titles; returns ``{title: record}``."""
         out: dict[str, dict] = {}

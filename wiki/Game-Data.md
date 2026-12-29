@@ -114,6 +114,23 @@ unreachable wiki falls back to the last good cached dump.
   `DATA_DIR`, so restarts cannot trigger it twice and a missed 1st is caught up on the next check. Set
   `GAME_DATA_MONTHLY_REBUILD=false` to disable it, `GAME_DATA_TIMEZONE` to change the calendar.
 
+## Thumbnails
+
+Wiki records name an image file in their infobox. When `GAME_DATA_THUMBS` is on (the default) a rebuild
+asks the wiki for a small rendition (`iiurlwidth=GAME_DATA_THUMB_WIDTH`, default 128 px), downloads it once
+and stores it under `<DATA_DIR>/storage/thumbs/<game>/` (about 40 MB for all nine datasets; Skyrim, ARK and
+GTA V are the bulk). Each lookup and `/<game> random` then attaches the cached file to the reply — no
+network at query time — and the record's source link still opens the full-size image on the wiki.
+
+- The `thumbs` table in each index maps page title → source file → local file; a rebuild only downloads
+  files that are still pending, so an unchanged catalog costs nothing.
+- When the wiki's infobox image changes, the row resets and the next rebuild fetches the new picture.
+- Palworld and Once Human have no record images in their indexes, so nothing is cached for them.
+- `GAME_DATA_THUMBS=false` disables the cache (and the disk cost) entirely; `GAME_DATA_THUMB_WIDTH` changes
+  the rendition size (48-320 px).
+- To backfill thumbnails for an existing index without re-downloading the wiki dumps:
+  `docker exec <container> python scripts/sync_thumbs.py [game ...]` (only pending rows are fetched).
+
 ## Commands
 
 - `/<game> sync mode:<auto|check|full>` (moderator) — refresh one game; `/palworld sync` and
@@ -140,6 +157,8 @@ unreachable wiki falls back to the last good cached dump.
 | `GAME_DATA_MAX_AGE_DAYS` | `7` | Rebuild once an index is older than this |
 | `GAME_DATA_MONTHLY_REBUILD` | `true` | Full rebuild on the 1st of every month |
 | `GAME_DATA_TIMEZONE` | `America/Chicago` | Calendar timezone for the monthly rebuild |
+| `GAME_DATA_THUMBS` | `true` | Cache record thumbnails locally during a rebuild |
+| `GAME_DATA_THUMB_WIDTH` | `128` | Thumbnail width in pixels (48-320) |
 | `PALWORLD_DATA_URL_TEMPLATE` | PalSphere mirrors | Override the Palworld dataset URL template (`{dataset}` placeholder) |
 
 ## Adding another game
@@ -162,7 +181,8 @@ game needs a merged group or an umbrella `/game` command rather than a new top-l
   take seconds to a minute.
 - While an index builds, lookups answer "The <game> database is still building". `/gamedata status` or the web
   page shows readiness.
-- Raw dumps live in `DATA_DIR/storage/<game>_raw/wiki-dump.json`; the index is `DATA_DIR/storage/<game>.db`.
+- Raw dumps live in `DATA_DIR/storage/<game>_raw/wiki-dump.json`; the index is `DATA_DIR/storage/<game>.db`;
+  cached thumbnails are in `DATA_DIR/storage/thumbs/<game>/`.
   Deleting an index triggers a rebuild on the next loop pass (the cached dump is used if still valid).
 - Check the upstream marker shown in `/gamedata status` against the source wiki if a game update looks missed;
   `Full rebuild` forces a fresh download regardless.
