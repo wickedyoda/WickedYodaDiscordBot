@@ -118,13 +118,15 @@ unreachable wiki falls back to the last good cached dump.
 
 Wiki records name an image file in their infobox. When `GAME_DATA_THUMBS` is on (the default) a rebuild
 asks the wiki for a small rendition (`iiurlwidth=GAME_DATA_THUMB_WIDTH`, default 128 px), downloads it once
-and stores it under `<DATA_DIR>/storage/thumbs/<game>/` (about 40 MB for all nine datasets; Skyrim, ARK and
-GTA V are the bulk). Each lookup and `/<game> random` then attaches the cached file to the reply — no
+and stores it under `<DATA_DIR>/storage/thumbs/<game>/` — 6,663 records / 6,182 files / about 50 MB across the
+six catalogs that have images (Skyrim 3,317, ARK 1,961, GTA V 1,160, R6S 206, R.E.P.O. 17, Civ VI 2). Each lookup and `/<game> random` then attaches the cached file to the reply — no
 network at query time — and the record's source link still opens the full-size image on the wiki.
 
 - The `thumbs` table in each index maps page title → source file → local file; a rebuild only downloads
   files that are still pending, so an unchanged catalog costs nothing.
 - When the wiki's infobox image changes, the row resets and the next rebuild fetches the new picture.
+- Images the wiki no longer hosts are marked checked instead of being retried every rebuild (136 across
+  ARK, Skyrim and R6S at the last sync).
 - Palworld and Once Human have no record images in their indexes, so nothing is cached for them.
 - `GAME_DATA_THUMBS=false` disables the cache (and the disk cost) entirely; `GAME_DATA_THUMB_WIDTH` changes
   the rendition size (48-320 px).
