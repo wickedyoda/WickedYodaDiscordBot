@@ -1,12 +1,13 @@
 # Wicked Yoda's Little Helper Wiki
 
-Last Updated: 2026-07-28
+Last Updated: 2026-12-29
 
 This wiki documents the bot's commands, web admin interface, integrations, security, and deployment workflow.
 
 ## Pages
 
 * [Command Reference](Command-Reference.md) - slash commands, parameters, and permissions.
+* [Game Data](Game-Data.md) - the nine game datasets, their wiki sources and licences, refresh modes, monthly rebuild, and response formatting.
 * [Feed Integrations](Feed-Integrations.md) - Reddit, WordPress, LinkedIn, and YouTube automation.
 * [Multi-Guild and Env Setup](Multi-Guild-and-Env.md) - env vars and multi-guild startup patterns.
 * [Web Admin Interface](Web-Admin-Interface.md) - web GUI auth, pages, routes, and operational notes.
@@ -53,6 +54,7 @@ Login with `WEB_ADMIN_DEFAULT_USERNAME` and `WEB_ADMIN_DEFAULT_PASSWORD`.
   * GUI/auth changes → `wiki/Web-Admin-Interface.md`
   * New env vars or guild behavior → `wiki/Multi-Guild-and-Env.md`
   * Security-relevant changes → `wiki/Security-Hardening.md`
+  * Game commands, datasets, refresh behaviour or data-source credits → `wiki/Game-Data.md`
 
 ## Source Of Truth
 
