@@ -18,9 +18,11 @@ Pure stdlib: no Discord or Flask imports, so it is unit-testable and reusable.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 MODES: tuple[str, ...] = ("auto", "check", "full")
@@ -29,6 +31,26 @@ Mode = Literal["auto", "check", "full"]
 DEFAULT_CHECK_MINUTES = 60
 DEFAULT_MAX_AGE_DAYS = 7
 DEFAULT_AUTO_REFRESH = True
+DEFAULT_MONTHLY_REBUILD = True
+DEFAULT_TIMEZONE = "America/Chicago"
+
+
+def _local_tz() -> Any:
+    """Local calendar for the monthly rebuild (Sir's timezone by default)."""
+    name = os.environ.get("GAME_DATA_TIMEZONE", DEFAULT_TIMEZONE) or DEFAULT_TIMEZONE
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(name)
+    except Exception:  # noqa: BLE001 - no tz database: fall back to UTC
+
+        return UTC
+
+
+def monthly_period(now: float | None = None) -> str:
+    """``YYYY-MM`` in the configured local timezone."""
+    moment = datetime.fromtimestamp(now if now is not None else time.time(), tz=_local_tz())
+    return moment.strftime("%Y-%m")
 
 
 class GameDataSource(Protocol):
@@ -44,6 +66,7 @@ class RefreshPolicy:
     auto_refresh: bool = DEFAULT_AUTO_REFRESH
     check_minutes: int = DEFAULT_CHECK_MINUTES
     max_age_days: int = DEFAULT_MAX_AGE_DAYS
+    monthly_rebuild: bool = DEFAULT_MONTHLY_REBUILD
 
     @property
     def max_age_seconds(self) -> int:
@@ -74,6 +97,7 @@ def policy_from_env(environ: dict[str, str] | None = None) -> RefreshPolicy:
         auto_refresh=flag("GAME_DATA_AUTO_REFRESH", DEFAULT_AUTO_REFRESH),
         check_minutes=number("GAME_DATA_CHECK_MINUTES", DEFAULT_CHECK_MINUTES),
         max_age_days=number("GAME_DATA_MAX_AGE_DAYS", DEFAULT_MAX_AGE_DAYS),
+        monthly_rebuild=flag("GAME_DATA_MONTHLY_REBUILD", DEFAULT_MONTHLY_REBUILD),
     )
 
 
@@ -86,6 +110,8 @@ class GameEntry:
     emoji: str
     source: Any
     commands: tuple[str, ...] = ()
+    shared_with: str = ""
+    note: str = ""
     last_marker: str = ""
     last_action: str = "never"
     last_result: str = ""
@@ -96,9 +122,47 @@ class GameEntry:
 class GameDataRegistry:
     """Coordinates probes, staleness decisions and refresh runs for every game."""
 
-    def __init__(self, policy: RefreshPolicy | None = None) -> None:
+    def __init__(self, policy: RefreshPolicy | None = None, state_path: str | None = None) -> None:
         self.policy = policy or policy_from_env()
         self.entries: dict[str, GameEntry] = {}
+        self.state_path = state_path
+        self._monthly: dict[str, str] = {}
+        self._load_state()
+
+    # ------------------------------------------------------------------ state
+
+    def _load_state(self) -> None:
+        if not self.state_path:
+            return
+        try:
+            with open(self.state_path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(data, dict) and isinstance(data.get("monthly"), dict):
+            self._monthly = {str(key): str(value) for key, value in data["monthly"].items()}
+
+    def _save_state(self) -> None:
+        if not self.state_path:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.state_path) or ".", exist_ok=True)
+            with open(self.state_path, "w", encoding="utf-8") as handle:
+                json.dump({"monthly": self._monthly}, handle)
+        except OSError:
+            pass
+
+    def monthly_due(self, entry: GameEntry, now: float | None = None) -> bool:
+        """True once per calendar month (local time) until the game has been rebuilt."""
+        if not self.policy.monthly_rebuild or entry.shared_with:
+            return False
+        return self._monthly.get(entry.key) != monthly_period(now)
+
+    def _mark_monthly(self, entry: GameEntry) -> None:
+        period = monthly_period()
+        if self._monthly.get(entry.key) != period:
+            self._monthly[entry.key] = period
+            self._save_state()
 
     def register(self, entry: GameEntry) -> None:
         self.entries[entry.key] = entry
@@ -120,6 +184,11 @@ class GameDataRegistry:
             marker = str(stats.get("upstream_marker") or "")
             if marker:
                 entry.last_marker = marker
+            # A ready index that predates the monthly tracker was built this month:
+            # record the period so a restart does not trigger nine full rebuilds at once.
+            if stats.get("ready") and entry.key not in self._monthly:
+                self._monthly[entry.key] = monthly_period()
+        self._save_state()
 
     # ------------------------------------------------------------------ status
 
@@ -149,6 +218,11 @@ class GameDataRegistry:
             "last_run": entry.last_run_at,
             "upstream_known": entry.last_marker,
             "commands": entry.commands,
+            "shared_with": entry.shared_with,
+            "note": entry.note,
+            "monthly_due": self.monthly_due(entry),
+            "monthly_period": monthly_period(),
+            "monthly_rebuild": bool(self.policy.monthly_rebuild),
         }
 
     def overview(self) -> list[dict]:
@@ -187,6 +261,13 @@ class GameDataRegistry:
     def refresh(self, entry: GameEntry, mode: str = "auto") -> dict:
         """Run a refresh for one game using ``auto``/``check``/``full`` semantics."""
         mode = mode if mode in MODES else "auto"
+        if entry.shared_with:
+            primary = self.get(entry.shared_with)
+            if primary is None:
+                result = {"action": mode, "game": entry.key, "error": f"shared source {entry.shared_with} is not registered"}
+                self._finish(entry, result, refreshed=False)
+                return result
+            return self._mirror_shared(entry, primary, mode)
         if mode == "check":
             return self.check(entry)
         if mode == "full":
@@ -197,7 +278,8 @@ class GameDataRegistry:
         # auto: rebuild when upstream moved or the index aged out
         probe = self.check(entry)
         snapshot = self.snapshot(entry)
-        needs = bool(probe["changed"] or snapshot["stale"] or not snapshot["ready"])
+        monthly_due = self.monthly_due(entry) and bool(snapshot["ready"])
+        needs = bool(probe["changed"] or snapshot["stale"] or not snapshot["ready"] or monthly_due)
         if not needs:
             result = {"action": "auto", "game": entry.key, "skipped": True, "reason": "upstream unchanged", "probe": probe}
             entry.last_action = "auto"
@@ -205,16 +287,45 @@ class GameDataRegistry:
             entry.last_run_at = time.time()
             self._record(entry, result)
             return result
-        reason = "upstream changed" if probe["changed"] else ("index older than policy" if snapshot["stale"] else "index missing")
-        outcome = entry.source.refresh(force=bool(probe["changed"]))
+        reason = (
+            "upstream changed"
+            if probe["changed"]
+            else "index missing"
+            if not snapshot["ready"]
+            else "monthly rebuild"
+            if monthly_due
+            else "index older than policy"
+        )
+        outcome = entry.source.refresh(force=bool(probe["changed"] or monthly_due))
         result = {"action": "auto", "game": entry.key, "reason": reason, "outcome": outcome, "probe": probe}
         self._finish(entry, result, refreshed=outcome.get("status") in {"ok", "fresh"})
         return result
 
     def refresh_all(self, mode: str = "auto") -> list[dict]:
-        return [self.refresh(entry, mode=mode) for entry in self.entries.values()]
+        # Aliases mirror their primary, which is refreshed on its own pass.
+        return [self.refresh(entry, mode=mode) for entry in self.entries.values() if not entry.shared_with]
+
+    def _mirror_shared(self, entry: GameEntry, primary: GameEntry, mode: str) -> dict:
+        """Refresh the shared source once, then copy its outcome onto the alias entry."""
+        result = self.refresh(primary, mode=mode)
+        entry.last_action = primary.last_action
+        entry.last_result = primary.last_result
+        entry.last_run_at = primary.last_run_at
+        entry.last_marker = primary.last_marker
+        entry.history.append(
+            {
+                "at": int(time.time()),
+                "action": mode,
+                "result": entry.last_result,
+                "reason": f"shared with {primary.key}",
+            }
+        )
+        del entry.history[:-8]
+        return {**result, "game": entry.key, "shared_with": primary.key}
 
     def _finish(self, entry: GameEntry, result: dict, *, refreshed: bool) -> None:
+        if refreshed:
+            self._mark_monthly(entry)
         entry.last_action = result["action"]
         entry.last_result = "ok" if refreshed else "error"
         entry.last_run_at = time.time()
@@ -267,6 +378,11 @@ def format_snapshot(snapshot: dict, policy: RefreshPolicy) -> str:
     marker = str(snapshot.get("upstream_known") or "").strip('"')
     if marker:
         lines.append(f"Upstream marker: `{marker[:60]}`")
+    if snapshot.get("shared_with"):
+        lines.append(f"Shared catalog with `{snapshot['shared_with']}`")
+    elif snapshot.get("monthly_rebuild"):
+        state = "**due**" if snapshot.get("monthly_due") else f"done for {snapshot.get('monthly_period')}"
+        lines.append(f"Monthly rebuild: {state} (automatic on the 1st)")
     return "\n".join(lines)
 
 
@@ -274,12 +390,43 @@ def format_overview(registry: GameDataRegistry) -> str:
     policy = registry.policy
     lines = [
         "🔄 **Game data refresh**",
-        f"Auto refresh: {'on' if policy.auto_refresh else 'off'} · check every {policy.check_minutes} min · max index age {policy.max_age_days} days",
+        f"Auto refresh: {'on' if policy.auto_refresh else 'off'} · check every {policy.check_minutes} min"
+        f" · max index age {policy.max_age_days} days · monthly rebuild: {'on the 1st' if policy.monthly_rebuild else 'off'}",
     ]
     for snapshot in registry.overview():
         lines.append("")
-        lines.append(format_snapshot(snapshot, policy))
+        lines.append(format_overview_line(snapshot))
+    lines.append("")
+    lines.append("Details: `/<game> status`, `/gamedata refresh game:<game> mode:<auto|check|full>`.")
     return "\n".join(lines)[:1950]
+
+
+def format_overview_line(snapshot: dict) -> str:
+    """One compact line per game, so nine datasets still fit in one Discord message."""
+    label = f"{snapshot['emoji']} **{snapshot['label']}**"
+    if not snapshot["ready"]:
+        return f"{label} — not indexed yet"
+    bits: list[str] = []
+    extra = snapshot.get("extra") or {}
+    kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
+    if kinds:
+        top = sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))[:4]
+        bits.append(", ".join(f"{key} {int(value):,}" for key, value in top))
+    counts = snapshot.get("counts") or {}
+    total = counts.get("entities") or counts.get("items")
+    if total:
+        bits.append(f"{int(total):,} total")
+    age = snapshot.get("age_seconds")
+    bits.append(f"{_human_age(age)} ago" if age is not None else "unknown age")
+    if snapshot.get("stale"):
+        bits.append("**stale**")
+    if snapshot.get("monthly_due"):
+        bits.append("monthly rebuild due")
+    if snapshot.get("shared_with"):
+        bits.append(f"shares {snapshot['shared_with']}")
+    line = f"{label}: " + " · ".join(bits)
+    line += f"\n   last: {snapshot['last_action']} → {snapshot['last_result'] or '—'}"
+    return line
 
 
 def _human_age(seconds: float | None) -> str:

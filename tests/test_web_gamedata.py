@@ -25,7 +25,7 @@ class FakeRegistry:
         self.entry = FakeEntry()
         self.other = FakeEntry("oncehuman", "Once Human", "🧟")
         self.entries = {self.entry.key: self.entry, self.other.key: self.other}
-        self.policy = type("P", (), {"auto_refresh": True, "check_minutes": 60, "max_age_days": 7})()
+        self.policy = type("P", (), {"auto_refresh": True, "check_minutes": 60, "max_age_days": 7, "monthly_rebuild": True})()
         self.fail_check = fail_check
         self.refresh_calls: list[tuple[str, str]] = []
 
@@ -74,7 +74,7 @@ def test_status_snapshot_shape(runtime) -> None:
     payload = web_gamedata.run_web_get_game_data()
     assert payload["ok"] is True
     assert [game["key"] for game in payload["games"]] == ["palworld", "oncehuman"]
-    assert payload["policy"] == {"auto_refresh": True, "check_minutes": 60, "max_age_days": 7}
+    assert payload["policy"] == {"auto_refresh": True, "check_minutes": 60, "max_age_days": 7, "monthly_rebuild": True}
 
 
 def test_callbacks_unconfigured_returns_error() -> None:
@@ -258,3 +258,56 @@ def test_gamedata_callback_missing_is_reported(tmp_path, monkeypatch) -> None:
     response = client.get("/admin/gamedata")
     assert response.status_code == 200
     assert "not configured" in response.get_data(as_text=True) or "Game Data" in response.get_data(as_text=True)
+
+
+def test_gamedata_game_route_registered(tmp_path) -> None:
+    from webui.app import create_app
+
+    app = create_app(str(tmp_path / "web.db"), lambda: {})
+    assert "/admin/gamedata/<game_key>" in {rule.rule for rule in app.url_map.iter_rules()}
+
+
+def test_gamedata_game_panel_renders(tmp_path, monkeypatch) -> None:
+    payload = {
+        "ok": True,
+        "games": [
+            {
+                "key": "skyrim",
+                "label": "The Elder Scrolls V: Skyrim",
+                "emoji": "🗡️",
+                "ready": True,
+                "counts": {"entities": 3300, "pages_seen": 3500},
+                "extra": {"kinds": {"weapon": 309, "quest": 344}},
+                "age_seconds": 7200,
+                "stale": False,
+                "last_action": "auto",
+                "last_result": "skipped",
+                "upstream_known": "2026-12-01T00:00:00Z",
+                "commands": ("/skyrim weapon", "/skyrim quest"),
+                "monthly_rebuild": True,
+                "monthly_due": False,
+                "monthly_period": "2026-12",
+                "note": "Skyrim pages carry a (Skyrim) suffix.",
+            }
+        ],
+        "policy": {"auto_refresh": True, "check_minutes": 60, "max_age_days": 7, "monthly_rebuild": True},
+        "history": {"skyrim": [{"at": int(time.time()), "action": "auto", "result": "skipped", "reason": "upstream unchanged"}]},
+    }
+    client, _ = _make_client(
+        tmp_path, monkeypatch, get_game_data=lambda: payload, refresh_game_data=lambda a, g, m: {"ok": True, "message": "queued"}
+    )
+    response = client.get("/admin/gamedata/skyrim")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "The Elder Scrolls V: Skyrim — data control panel" in html
+    assert "Records by kind" in html and "weapon" in html and "309" in html
+    assert "Full rebuild" in html and "monthly done 2026-12" in html
+    assert "/skyrim weapon &lt;name&gt;" in html
+
+
+def test_gamedata_game_panel_unknown_key_is_404(tmp_path, monkeypatch) -> None:
+    payload = {"ok": True, "games": [], "policy": {}, "history": {}}
+    client, _ = _make_client(
+        tmp_path, monkeypatch, get_game_data=lambda: payload, refresh_game_data=lambda a, g, m: {"ok": True}
+    )
+    assert client.get("/admin/gamedata/minecraft").status_code == 404

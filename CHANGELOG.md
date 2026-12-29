@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Added seven wiki-backed game catalogs with their own slash-command groups and autocomplete:
+  `/r6s` (operators, weapons, gadgets, maps), `/gtav` (vehicles, weapons, characters, locations,
+  missions), `/skyrim` (weapons, armor, items, spells, quests, locations, characters), `/arkse` and
+  `/arksa` (creatures, weapons, armor, structures, consumables, resources, items), `/repo` (enemies,
+  locations, valuables, items) and `/civ6` (leaders, civilizations, units, buildings, wonders,
+  districts, technologies, civics, governments, resources). Each group also has `search`, `random`,
+  `info`, `status` and `sync`; every response links the wiki page and carries the CC BY-SA /
+  CC BY-NC-SA attribution.
+- Added a shared wiki ingest engine (`app/wikigame.py` + `app/wikitext.py`) that reads each game's
+  MediaWiki categories and infobox templates (`Infobox/Operator`, `SkyrimWeapons`, `Leader (Civ6)`,
+  `infobox creature`, …), caches the raw wikitext dump under `DATA_DIR` and indexes it into SQLite.
+- Game data refresh now covers all nine datasets: a **per-game control panel** at
+  `/admin/gamedata/<game>` (record counts per kind, upstream marker, monthly state, recent events and
+  `Check upstream` / `Auto refresh` / `Full rebuild` buttons for that game), a compact `/gamedata status`
+  for the growing list, and a dynamic `/gamedata refresh game:` choice list.
+- Added the **automatic monthly rebuild**: on the 1st of every month (local calendar, default
+  America/Chicago) each dataset is fully rebuilt whether or not the probe saw a change, tracked per
+  game in `gamedata_state.json` so restarts cannot trigger it twice; `GAME_DATA_MONTHLY_REBUILD` and
+  `GAME_DATA_TIMEZONE` control it.
+- ARK: Survival Ascended shares the ARK Wiki catalog with ARK: Survival Evolved (the wiki documents
+  both games together); `/arksa` is registered as a shared-catalog entry so rebuilds and refresh
+  events are driven by the one ARK index rather than duplicated.
+- Fixed the Once Human attribution: the developer is **Starry Studio** (a NetEase studio), not
+  "Starline Studio".
+- Fixed `/gamedata refresh` raising a `NameError` in its success log line.
+
 - Added the Once Human database commands `/oncehuman deviation`, `weapon`, `armor`, `item`, `npc`,
   `location`, `search`, `random`, `info`, `status` and `sync`, indexed from the community wiki's
   infobox templates with autocomplete, fuzzy lookup and CC BY-SA attribution.

@@ -32,6 +32,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from app import oncehuman as oh
+from app import wikigame as wg
 from app.achievements import ACHIEVEMENTS, AchievementStore
 from app.cookies import CookieStore
 from app.fun_data import (
@@ -4147,7 +4148,8 @@ TRANSLATION_STORE = TranslationStore(ACTION_DB_PATH)
 REMINDER_STORE = ReminderStore(ACTION_DB_PATH)
 PALWORLD_DB = PalworldDatabase(os.path.join(ACTIONS_DIR, "palworld.db"))
 ONCEHUMAN_DB = oh.OnceHumanDatabase(os.path.join(ACTIONS_DIR, "oncehuman.db"))
-GAME_DATA = GameDataRegistry(policy_from_env())
+WIKI_GAMES = wg.build_databases(ACTIONS_DIR)
+GAME_DATA = GameDataRegistry(policy_from_env(), state_path=os.path.join(ACTIONS_DIR, "gamedata_state.json"))
 GAME_DATA.register(
     GameEntry(
         key="palworld",
@@ -4166,6 +4168,18 @@ GAME_DATA.register(
         commands=("/oncehuman deviation", "/oncehuman weapon", "/oncehuman item", "/oncehuman npc"),
     )
 )
+for _spec in wg.GAME_SPECS.values():
+    GAME_DATA.register(
+        GameEntry(
+            key=_spec.key,
+            label=_spec.label,
+            emoji=_spec.emoji,
+            source=WIKI_GAMES.get(wg.SHARED_SPECS.get(_spec.key, _spec.key)),
+            commands=tuple(f"/{_spec.key} {_kind.key}" for _kind in _spec.kinds),
+            shared_with=wg.SHARED_SPECS.get(_spec.key, ""),
+            note=_spec.note,
+        )
+    )
 GAME_DATA.seed()
 
 
@@ -8973,7 +8987,10 @@ async def run_game_data_command(interaction: discord.Interaction, *, game: str, 
     state = format_game_data_snapshot(GAME_DATA.snapshot(entry), GAME_DATA.policy)
     await reply_ephemeral(interaction, f"{entry.emoji} **{entry.label}** refreshed ({mode}).\n{state}", ephemeral=True)
     await log_interaction(
-        interaction, action=command_key, reason=f"{mode}: {stats.get('game_version') or stats.get('latest_revision') or 'ok'}", success=True
+        interaction,
+        action=command_key,
+        reason=f"{mode}: {outcome.get('game_version') or outcome.get('latest_revision') or 'ok'}",
+        success=True,
     )
 
 
@@ -8991,7 +9008,7 @@ async def gamedata_status(interaction: discord.Interaction) -> None:
 @gamedata_group.command(name="refresh", description="Refresh game data after a game update (staff).")
 @app_commands.describe(game=GAME_CHOICE_DESCRIPTION, mode=SYNC_MODE_DESCRIPTION)
 @app_commands.choices(
-    game=[app_commands.Choice(name="Palworld", value="palworld"), app_commands.Choice(name="Once Human", value="oncehuman")],
+    game=[app_commands.Choice(name=f"{entry.emoji} {entry.label}"[:100], value=entry.key) for entry in GAME_DATA.entries.values()],
     mode=SYNC_MODE_CHOICES,
 )
 async def gamedata_refresh(
@@ -9006,6 +9023,190 @@ async def gamedata_refresh(
 
 
 bot.tree.add_command(gamedata_group)
+
+
+# ---------------------------------------------------------------- wiki game catalogs
+
+
+def wiki_game_choices(
+    db: wg.WikiGameDatabase, kind_key: str | None, current: str, limit: int = 25
+) -> list[app_commands.Choice[str]]:
+    """Autocomplete names from one wiki game index (empty while it is loading)."""
+    if not db.ready():
+        return []
+    try:
+        names = db.suggestions(current or "", (kind_key,) if kind_key else None, limit)
+    except sqlite3.Error:
+        return []
+    choices: list[app_commands.Choice[str]] = []
+    seen: set[str] = set()
+    for name in names:
+        label = str(name)[:100]
+        if not label or label.casefold() in seen:
+            continue
+        seen.add(label.casefold())
+        choices.append(app_commands.Choice(name=label, value=label))
+    return choices[:limit]
+
+
+async def wiki_game_lookup(
+    interaction: discord.Interaction,
+    *,
+    command_key: str,
+    spec: wg.GameSpec,
+    db: wg.WikiGameDatabase,
+    kind: wg.KindSpec,
+    query: str,
+) -> None:
+    if not await ensure_interaction_command_access(interaction, command_key):
+        return
+    if not db.ready():
+        await reply_ephemeral(
+            interaction,
+            f"{spec.emoji} The {spec.label} database is still building — the wiki sync runs on its own, try again in a minute.",
+        )
+        return
+    needle = (query or "").strip()
+    if not needle:
+        await reply_ephemeral(interaction, f"Give me a {kind.label.lower()} name.")
+        return
+    entity = await asyncio.to_thread(db.find, needle, (kind.key,))
+    if entity is None:
+        entity = await asyncio.to_thread(db.find, needle)
+        if entity is not None and str(entity.get("kind")) != kind.key:
+            other = next((k for k in spec.kinds if k.key == entity.get("kind")), None)
+            other_label = other.label.lower() if other else str(entity.get("kind"))
+            await reply_ephemeral(
+                interaction,
+                f"{kind.emoji} No {kind.label.lower()} called `{needle}`, but there is a **{entity['name']}** ({other_label}).",
+            )
+            await log_interaction(interaction, action=command_key, reason=f"kind mismatch: {truncate_log_text(needle)}", success=False)
+            return
+    if entity is None:
+        hints = await asyncio.to_thread(db.suggestions, needle, None, 3)
+        if hints:
+            await reply_ephemeral(
+                interaction,
+                f"{kind.emoji} No {kind.label.lower()} found for `{needle}`. Did you mean "
+                + ", ".join(f"**{hint}**" for hint in hints)
+                + "?",
+            )
+        else:
+            await reply_ephemeral(
+                interaction, f"{kind.emoji} No {kind.label.lower()} found for `{needle}`. Try `/{spec.key} search`."
+            )
+        await log_interaction(interaction, action=command_key, reason=f"not found: {truncate_log_text(needle)}", success=False)
+        return
+    await reply_ephemeral(interaction, wg.format_entity(entity, spec))
+    await log_interaction(interaction, action=command_key, reason=truncate_log_text(str(entity.get("name"))), success=True)
+
+
+def _wiki_lookup_callback(spec: wg.GameSpec, db: wg.WikiGameDatabase, kind: wg.KindSpec, command_key: str):
+    async def _callback(interaction: discord.Interaction, query: str) -> None:
+        await wiki_game_lookup(
+            interaction, command_key=command_key, spec=spec, db=db, kind=kind, query=query
+        )
+
+    return _callback
+
+
+def _wiki_autocomplete_callback(db: wg.WikiGameDatabase, kind_key: str | None):
+    async def _callback(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        return wiki_game_choices(db, kind_key, current, 25)
+
+    return _callback
+
+
+def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> app_commands.Group:
+    """Build the /<game> group (one lookup per kind plus search/random/info/status/sync)."""
+    summary = ", ".join(kind.plural.lower() for kind in spec.kinds[:4])
+    group = app_commands.Group(name=spec.key, description=f"{spec.label}: {summary} and more.")
+
+    for kind in spec.kinds:
+        command_key = f"{spec.key}_{kind.key}"
+        callback = app_commands.describe(query=f"{kind.label} name (typos are fine)")(
+            _wiki_lookup_callback(spec, db, kind, command_key)
+        )
+        command = app_commands.Command(
+            name=kind.key,
+            description=f"Look up a {kind.label} in {spec.label}.",
+            callback=callback,
+            parent=group,
+        )
+        command.autocomplete("query")(_wiki_autocomplete_callback(db, kind.key))
+        group.add_command(command)
+
+    async def _search(interaction: discord.Interaction, query: str) -> None:
+        command_key = f"{spec.key}_search"
+        if not await ensure_interaction_command_access(interaction, command_key):
+            return
+        if not db.ready():
+            await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} database is still building — try again in a minute.")
+            return
+        needle = (query or "").strip()
+        if not needle:
+            await reply_ephemeral(interaction, "Give me something to search for.")
+            return
+        results = await asyncio.to_thread(db.search, needle)
+        text = wg.format_search(results, needle, spec)
+        if text is None:
+            await reply_ephemeral(interaction, f"🔎 Nothing in the {spec.label} catalog matches `{truncate_log_text(needle)}`.")
+            await log_interaction(interaction, action=command_key, reason=f"no match: {truncate_log_text(needle)}", success=False)
+            return
+        await reply_ephemeral(interaction, text)
+        await log_interaction(interaction, action=command_key, reason=truncate_log_text(needle), success=True)
+
+    async def _random(interaction: discord.Interaction) -> None:
+        command_key = f"{spec.key}_random"
+        if not await ensure_interaction_command_access(interaction, command_key):
+            return
+        if not db.ready():
+            await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} database is still building — try again in a minute.")
+            return
+        entity = await asyncio.to_thread(db.random_entity)
+        if entity is None:
+            await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} index is empty right now.")
+            return
+        await reply_ephemeral(interaction, wg.format_entity(entity, spec))
+        await log_interaction(interaction, action=command_key, reason=truncate_log_text(str(entity.get("name"))), success=True)
+
+    async def _info(interaction: discord.Interaction) -> None:
+        command_key = f"{spec.key}_info"
+        if not await ensure_interaction_command_access(interaction, command_key):
+            return
+        await reply_ephemeral(interaction, wg.format_info(spec, db.stats()))
+        await log_interaction(interaction, action=command_key, reason=spec.key, success=True)
+
+    async def _status(interaction: discord.Interaction) -> None:
+        command_key = f"{spec.key}_status"
+        if not await ensure_interaction_command_access(interaction, command_key):
+            return
+        await reply_ephemeral(interaction, wg.format_stats(db.stats(), spec))
+        await log_interaction(interaction, action=command_key, reason=spec.key, success=True)
+
+    async def _sync(interaction: discord.Interaction, mode: app_commands.Choice[str] | None = None) -> None:
+        await run_game_data_command(
+            interaction,
+            game=spec.key,
+            command_key=f"{spec.key}_sync",
+            mode=mode.value if mode else "auto",
+        )
+
+    _sync = app_commands.describe(mode=SYNC_MODE_DESCRIPTION)(app_commands.choices(mode=SYNC_MODE_CHOICES)(_sync))
+
+    group.add_command(app_commands.Command(name="search", description=f"Search every {spec.label} catalog.", callback=_search, parent=group))
+    group.add_command(app_commands.Command(name="random", description=f"Show a random {spec.label} record.", callback=_random, parent=group))
+    group.add_command(app_commands.Command(name="info", description=f"What {spec.label} lookups cover.", callback=_info, parent=group))
+    group.add_command(app_commands.Command(name="status", description=f"Show the {spec.label} index state.", callback=_status, parent=group))
+    group.add_command(app_commands.Command(name="sync", description=f"Refresh the {spec.label} index (staff).", callback=_sync, parent=group))
+    return group
+
+
+for _spec in wg.GAME_SPECS.values():
+    _db = WIKI_GAMES.get(wg.SHARED_SPECS.get(_spec.key, _spec.key))
+    if _db is None:
+        continue
+    bot.tree.add_command(register_wiki_game_commands(_spec, _db))
 
 bot.tree.add_command(birthday_group)
 bot.tree.add_command(dnd_group)

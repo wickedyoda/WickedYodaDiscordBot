@@ -45,6 +45,12 @@ jobs:
             -max_total_time=90 \
             -rss_limit_mb=2048 \
             -print_final_stats=1
+      - name: Fuzz wiki game engine
+        run: |
+          python fuzz/fuzz_wikigame.py \
+            -max_total_time=90 \
+            -rss_limit_mb=2048 \
+            -print_final_stats=1
       - name: Upload crashing corpus
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

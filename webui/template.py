@@ -3457,9 +3457,11 @@ PAGE_TEMPLATE = """
       <div class="card card-soft p-3 mb-3">
         <h1 class="h5 mb-2">🎮 Game Data</h1>
         <p class="small text-secondary mb-0">
-          Palworld and Once Human slash commands read from local indexes. After a game update use
-          <strong>Check upstream</strong> to see whether the source changed, then <strong>Auto</strong> or
-          <strong>Full rebuild</strong> to refresh. Automatic checks also run in the background.
+          Every game's slash commands read from local indexes (Palworld, Once Human, Rainbow 6 Siege, GTA V, Skyrim,
+          ARK, R.E.P.O., Civilization VI). After a game update use <strong>Check upstream</strong> to see whether the
+          source changed, then <strong>Auto</strong> or <strong>Full rebuild</strong> to refresh — or open a game's
+          control panel for its per-kind record counts and rebuild buttons. Automatic checks run in the background and
+          every dataset is fully rebuilt on the 1st of each month.
         </p>
       </div>
       {% if not ok %}
@@ -3513,6 +3515,9 @@ PAGE_TEMPLATE = """
           </ul>
         </details>
         {% endif %}
+        <div class="mb-2">
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('gamedata_game_page', game_key=game.key) }}">Open control panel</a>
+        </div>
         <form method="post" action="{{ url_for('gamedata_page') }}" class="d-flex flex-wrap gap-2 align-items-center">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="game" value="{{ game.key }}">
@@ -3525,8 +3530,112 @@ PAGE_TEMPLATE = """
       <div class="alert alert-secondary py-2 small">No game datasets are registered.</div>
       {% endfor %}
       <div class="small text-secondary">
-        Rebuilds run in the background; a full Once Human rebuild takes a couple of minutes because it walks the wiki.
-        Palworld data: PalSphere (non-commercial, attribution). Once Human data: community wiki, CC BY-SA.
+        Rebuilds run in the background; a full rebuild walks the game's wiki, so the big catalogs (Skyrim, ARK) take
+        several minutes. Palworld data: PalSphere (non-commercial, attribution). Every other dataset: the game's
+        community wiki, CC BY-SA (ARK Wiki is CC BY-NC-SA).
+      </div>
+
+    {% elif page == "gamedata_game" %}
+      <div class="card card-soft p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+          <div>
+            <h1 class="h5 mb-1">{{ game.emoji }} {{ game.label }} — data control panel</h1>
+            <div class="small text-secondary">{{ game.note or 'Local wiki index; the slash commands read from it.' }}</div>
+          </div>
+          <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('gamedata_page') }}">← All games</a>
+        </div>
+      </div>
+      {% if not ok %}
+      <div class="alert alert-danger py-2 small">{{ error or 'Game data is not available in this runtime.' }}</div>
+      {% endif %}
+      {% if result %}
+      <div class="alert {{ 'alert-success' if result.ok else 'alert-danger' }} py-2 small">{{ result.message or result.error }}</div>
+      {% endif %}
+      <div class="card p-3 mb-3">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
+          <div>
+            <h2 class="h6 mb-0">Status</h2>
+            <div class="small text-secondary">Commands: {{ game.commands | join(', ') }}</div>
+          </div>
+          <div>
+            {% if game.ready %}
+              <span class="badge bg-success">indexed</span>
+            {% else %}
+              <span class="badge bg-warning text-dark">not indexed</span>
+            {% endif %}
+            {% if game.stale %}<span class="badge bg-danger">stale</span>{% endif %}
+            {% if game.monthly_rebuild %}
+              {% if game.monthly_due %}
+                <span class="badge bg-info text-dark">monthly rebuild due</span>
+              {% else %}
+                <span class="badge bg-secondary">monthly done {{ game.monthly_period }}</span>
+              {% endif %}
+            {% endif %}
+          </div>
+        </div>
+        {% if game.ready %}
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          {% for row in game.count_list[:14] %}
+          <span class="badge bg-body-secondary text-body">{{ row.label }} {{ row.value }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div class="small text-secondary">
+          Indexed <strong>{{ game.age_label }}</strong> ago
+          · last action <strong>{{ game.last_action }}</strong> → <strong>{{ game.last_result }}</strong>
+          {% if game.upstream_known %}· upstream <code>{{ game.upstream_known }}</code>{% endif %}
+          {% if game.shared_with %}· shares catalog with <code>{{ game.shared_with }}</code>{% endif %}
+        </div>
+      </div>
+      {% if kind_rows %}
+      <div class="card p-3 mb-3">
+        <h2 class="h6 mb-2">Records by kind</h2>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead>
+              <tr><th scope="col">Kind</th><th scope="col">Records</th><th scope="col">Slash command</th></tr>
+            </thead>
+            <tbody>
+              {% for row in kind_rows %}
+              <tr>
+                <td class="text-capitalize">{{ row.key }}</td>
+                <td>{{ '{:,}'.format(row.count) }}</td>
+                <td><code>/{{ game.key }} {{ row.key }} &lt;name&gt;</code></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% endif %}
+      <div class="card p-3 mb-3">
+        <h2 class="h6 mb-2">Rebuild this game's data</h2>
+        <form method="post" action="{{ url_for('gamedata_game_page', game_key=game.key) }}" class="d-flex flex-wrap gap-2 align-items-center">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn btn-outline-secondary btn-sm" type="submit" name="mode" value="check" {% if not can_manage_guild %}disabled{% endif %}>Check upstream</button>
+          <button class="btn btn-outline-primary btn-sm" type="submit" name="mode" value="auto" {% if not can_manage_guild %}disabled{% endif %}>Auto refresh</button>
+          <button class="btn btn-primary btn-sm" type="submit" name="mode" value="full" {% if not can_manage_guild %}disabled{% endif %}>Full rebuild</button>
+        </form>
+        <div class="form-text">
+          <strong>Full rebuild</strong> re-downloads every wiki page for {{ game.label }} and rewrites the index; it runs in the background.
+          <strong>Auto</strong> only rebuilds when upstream changed or the index aged out.
+          A full rebuild also runs automatically on the 1st of every month, and the background loop probes upstream every {{ data_policy.check_minutes }} min.
+        </div>
+      </div>
+      {% if events %}
+      <div class="card p-3 mb-3">
+        <h2 class="h6 mb-2">Recent refresh events</h2>
+        <ul class="small text-secondary mb-0">
+          {% for event in events %}
+          <li>{{ event.action }} → {{ event.result }}{% if event.reason %} ({{ event.reason }}){% endif %}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+      <div class="small text-secondary">
+        Data is fetched at runtime from the game's community wiki and cached outside the image; every bot response carries the
+        attribution line and a link to the source page. Licences: Rainbow Six Wiki, GTA Wiki, Elder Scrolls Wiki, Civilization Wiki
+        and R.E.P.O. Wiki are CC BY-SA; the ARK Wiki is CC BY-NC-SA.
       </div>
 
     {% elif page == "moderation" %}

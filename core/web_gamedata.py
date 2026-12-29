@@ -52,6 +52,7 @@ def run_web_get_game_data() -> dict:
             "auto_refresh": policy.auto_refresh,
             "check_minutes": policy.check_minutes,
             "max_age_days": policy.max_age_days,
+            "monthly_rebuild": policy.monthly_rebuild,
         },
         "history": {entry.key: entry.history for entry in registry.entries.values()},
     }
