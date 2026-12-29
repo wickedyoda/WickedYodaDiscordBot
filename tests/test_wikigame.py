@@ -278,7 +278,7 @@ def test_format_entity_carries_fields_link_and_attribution(tmp_path) -> None:
     db = _db(tmp_path)
     db.refresh(force=True)
     text = format_entity(db.find("nyx"), _spec())
-    assert "**Nyx** — Hero" in text
+    assert "## 🦸 **Nyx**" in text and "\nHero" in text
     assert "Role: Support" in text
     assert "https://example.invalid/wiki/Nyx_" in text
     assert "Data: [Demo Wiki]" in text
@@ -288,14 +288,14 @@ def test_format_entity_flags_fuzzy_matches(tmp_path) -> None:
     db = _db(tmp_path)
     db.refresh(force=True)
     text = format_entity(db.find("longshott"), _spec())
-    assert text.startswith("🔎 No exact match")
+    assert text.startswith("-# 🔎 No exact match")
 
 
 def test_format_stats_search_and_info(tmp_path) -> None:
     db = _db(tmp_path)
     db.refresh(force=True)
     stats = format_stats(db.stats(), _spec())
-    assert "Demo Game" in stats and "5 from 5 wiki pages" in stats
+    assert "Demo Game" in stats and "5 records from 5 wiki pages" in stats
     found = format_search(db.search("longshot"), "longshot", _spec())
     assert found and "Longshot" in found and "Data: [Demo Wiki]" in found
     info = format_info(_spec(), db.stats())

@@ -23,12 +23,14 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from app import cardfmt
+
 DATASETS = ("species", "items", "recipes", "skills", "breeding-unique")
 SOURCE_URLS: tuple[str, ...] = (
     "https://palsphere.app/data/v1/{dataset}.json",
     "https://raw.githubusercontent.com/palsphere/palsphere-data/main/data/{dataset}.json",
 )
-ATTRIBUTION = "Data: [PalSphere](https://palsphere.app) (unofficial; Palworld © Pocketpair)"
+ATTRIBUTION = "Data: [PalSphere](<https://palsphere.app>) (unofficial; Palworld © Pocketpair)"
 CACHE_TTL_SECONDS = 7 * 24 * 60 * 60
 MAX_RESPONSE_CHARS = 1950
 HTTP_TIMEOUT_SECONDS = 45
@@ -906,191 +908,236 @@ class PalworldDatabase:
 # ---------------------------------------------------------------------- formatters
 
 
+def _footer_text(extra: str = "") -> str:
+    return f"{ATTRIBUTION}{' · ' + extra if extra else ''}"
+
+
 def _footer(extra: str = "") -> str:
-    parts = [ATTRIBUTION]
-    if extra:
-        parts.append(extra)
-    return " · ".join(parts)
+    return cardfmt.footer(_footer_text(extra))
 
 
-def _skill_brief(skill: dict) -> str:
-    level = f" Lv{skill['level']}" if skill.get("level") is not None else ""
-    return f"{skill.get('name')}{level} ({skill.get('element') or '—'}, {skill.get('power') or 0} pw)"
+def _skill_line(skill: dict) -> str:
+    level = f"`Lv{skill['level']}`" if skill.get("level") is not None else "`—`"
+    return f"{level} **{skill.get('name')}** — {skill.get('element') or '—'} · {_number(skill.get('power') or 0)} pw"
 
 
 def format_pal(pal: dict, skills: list[dict], limit: int = MAX_RESPONSE_CHARS) -> str:
-    elements = pal.get("elements") or "—"
-    dex = f"Paldex #{pal['dex']}" if pal.get("dex") else "not in Paldex"
-    lines = []
+    blocks: list[str] = []
     if pal.get("matched") == "fuzzy":
-        lines.append("🔎 No exact match — showing the closest Pal.")
-    lines.append(f"**{pal['name']}** — {dex} · {elements} · size {pal.get('size') or '—'} · rarity {pal.get('rarity', '—')}")
-    traits = []
+        blocks.append("-# 🔎 No exact match — showing the closest Pal.")
+    facts: list[str] = []
+    if pal.get("dex"):
+        facts.append(f"Paldex #{pal['dex']}")
+    if pal.get("elements"):
+        facts.append(str(pal["elements"]))
+    if pal.get("size"):
+        facts.append(f"size {pal['size']}")
+    if pal.get("rarity") is not None:
+        facts.append(f"rarity {pal['rarity']}")
+    traits: list[str] = []
     if pal.get("nocturnal"):
-        traits.append("🌙 nocturnal")
+        traits.append("🌙 Nocturnal")
     if pal.get("breedable"):
-        traits.append("🥚 breedable")
+        traits.append("🥚 Breedable")
     if pal.get("playable"):
-        traits.append("🎮 playable")
+        traits.append("🎮 Playable")
     if pal.get("travel") and pal.get("travel") != "none":
-        traits.append(f"🚶 travel: {pal['travel']}")
-    if traits:
-        lines.append(" · ".join(traits))
-    lines.append(
-        "⚔️ HP {hp} · melee {melee} · shot {shot} · def {defense} · support {support} · stamina {stamina}".format(
-            hp=_number(pal.get("hp")),
-            melee=_number(pal.get("melee")),
-            shot=_number(pal.get("shot")),
-            defense=_number(pal.get("defense")),
-            support=_number(pal.get("support")),
-            stamina=_number(pal.get("stamina")),
+        traits.append(f"🚶 {pal['travel']}")
+    subtitle = " · ".join([*facts, *traits])
+    blocks.append(cardfmt.heading(str(pal["name"]), subtitle, emoji="🐾"))
+    blocks.append(
+        cardfmt.section(
+            "Stats",
+            cardfmt.chunked(
+                [
+                    f"HP {_number(pal.get('hp'))}",
+                    f"Melee {_number(pal.get('melee'))}",
+                    f"Shot {_number(pal.get('shot'))}",
+                    f"Defense {_number(pal.get('defense'))}",
+                    f"Support {_number(pal.get('support'))}",
+                    f"Stamina {_number(pal.get('stamina'))}",
+                ]
+            ),
         )
     )
-    lines.append(
-        "🏃 run {run} · ride {ride} · transport {transport} · food {food} · stomach {stomach}".format(
-            run=_number(pal.get("run_speed")),
-            ride=_number(pal.get("ride_speed")),
-            transport=_number(pal.get("transport_speed")),
-            food=_number(pal.get("food")),
-            stomach=_number(pal.get("stomach")),
+    blocks.append(
+        cardfmt.section(
+            "Movement",
+            cardfmt.chunked(
+                [
+                    f"Run {_number(pal.get('run_speed'))}",
+                    f"Ride {_number(pal.get('ride_speed'))}",
+                    f"Transport {_number(pal.get('transport_speed'))}",
+                    f"Food {_number(pal.get('food'))}",
+                    f"Stomach {_number(pal.get('stomach'))}",
+                ]
+            ),
         )
     )
     if pal.get("work"):
-        lines.append(f"🛠️ {pal['work']}")
+        blocks.append(cardfmt.section("Work suitability", f"🛠️ {pal['work']}"))
     if pal.get("partner_skill"):
-        lines.append(f"💫 **{pal['partner_skill']}** — {pal.get('partner_desc') or ''}".rstrip(" —"))
+        partner_body = cardfmt.clip(pal.get("partner_desc") or "", 280) or "—"
+        blocks.append(cardfmt.section(f"Partner skill — {pal['partner_skill']}", cardfmt.quote(partner_body)))
     if pal.get("passives"):
-        lines.append(f"✨ Innate passives: {pal['passives']}")
+        blocks.append(cardfmt.section("Innate passives", str(pal["passives"])))
     if skills:
-        shown = ", ".join(_skill_brief(skill) for skill in skills[:8])
-        more = f" (+{len(skills) - 8} more)" if len(skills) > 8 else ""
-        lines.append(f"📖 Skills: {shown}{more}")
+        blocks.append(cardfmt.section("Skills", cardfmt.bullets([_skill_line(skill) for skill in skills], limit=8, overflow_label="more skills")))
+    breeding: list[str] = []
     if pal.get("combi_rank"):
-        lines.append(f"🧬 Breeding power {pal['combi_rank']}")
+        breeding.append(f"Breeding power {pal['combi_rank']}")
     if pal.get("variant_note"):
-        lines.append(f"🧩 Variants: {pal['variant_note']}")
-    lines.append(_footer())
-    return "\n".join(lines)[:limit]
+        breeding.append(f"Variants: {pal['variant_note']}")
+    if breeding:
+        blocks.append(cardfmt.section("Breeding", cardfmt.chunked(breeding, per_line=2)))
+    return cardfmt.compose(blocks, _footer_text(), limit)
 
 
 def format_item(item: dict, recipe: dict | None, usage: dict | None) -> str:
     kind = item.get("type_a") or item.get("category") or "item"
-    lines = [f"**{item['name']}** — {kind} ({item.get('category') or '—'})"]
+    blocks: list[str] = []
+    subtitle_parts: list[str] = [str(kind).title()]
+    for value in (item.get("category"), item.get("rarity")):
+        text = str(value or "")
+        if text and text.lower() not in {part.lower() for part in subtitle_parts}:
+            subtitle_parts.append(text)
+    subtitle = " · ".join(subtitle_parts)
+    blocks.append(cardfmt.heading(str(item["name"]), subtitle, emoji="📦"))
     if item.get("description"):
-        lines.append(_clip(item["description"], 400))
-    facts = []
+        blocks.append(cardfmt.quote(cardfmt.clip(item["description"], 360)))
+    facts: list[str] = []
     if item.get("weight") is not None:
-        facts.append(f"⚖️ weight {item['weight']}")
+        facts.append(f"Weight {item['weight']}")
     if item.get("max_stack"):
-        facts.append(f"📚 stack {item['max_stack']}")
+        facts.append(f"Stack {_number(item['max_stack'])}")
     if item.get("price"):
-        facts.append(f"💰 sell {_number(item['price'])}")
-    if item.get("rarity"):
-        facts.append(f"✨ {item['rarity']}")
+        facts.append(f"Sell {_number(item['price'])}")
     if item.get("variants"):
-        facts.append(f"📈 {item['variants']}")
+        facts.append(f"Variants {item['variants']}")
     if facts:
-        lines.append(" · ".join(facts))
+        blocks.append(cardfmt.chunked(facts))
     if recipe:
         count = f" x{recipe['product_count']}" if recipe.get("product_count") not in (None, 1) else ""
-        lines.append(f"🔨 Craft{count}: {recipe['materials']}")
+        lines = [f"Yield{count}: {recipe['materials']}"]
+        stations: list[str] = []
         if recipe.get("stations"):
-            lines.append(f"⚒️ At: {recipe['stations']}")
+            stations.append(f"At {recipe['stations']}")
         if recipe.get("work_amount"):
-            lines.append(f"⏱️ Work amount {int(float(recipe['work_amount'])):,}")
+            stations.append(f"Work amount {int(float(recipe['work_amount'])):,}")
+        if stations:
+            lines.append(" · ".join(stations))
+        blocks.append(cardfmt.section("Crafting", "\n".join(lines)))
     else:
-        lines.append("🔨 No crafting recipe — found in the world, bought, or dropped.")
+        blocks.append(cardfmt.section("Crafting", "No crafting recipe — found in the world, bought, or dropped."))
     if usage and usage.get("total"):
-        names = ", ".join(usage["rows"][:5])
-        more = f" (+{usage['total'] - 5} more)" if usage["total"] > 5 else ""
-        lines.append(f"📦 Used in: {names}{more}")
-    lines.append(_footer())
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        rows = usage["rows"][:5]
+        body = "\n".join(f"• {name}" for name in rows)
+        if usage["total"] > len(rows):
+            body += f"\n-# …and {usage['total'] - len(rows)} more recipes"
+        blocks.append(cardfmt.section(f"Used in ({usage['total']})", body))
+    return cardfmt.compose(blocks, _footer_text(), MAX_RESPONSE_CHARS)
 
 
 def format_skill(skill: dict, pals: list[str], total_pals: int) -> str:
-    kind = skill.get("kind") or "skill"
-    bits = [f"**{skill['name']}** — {kind}"]
+    kind = str(skill.get("kind") or "skill")
+    facts: list[str] = [f"{kind.title()} skill"]
     if skill.get("element"):
-        bits.append(str(skill["element"]))
+        facts.append(str(skill["element"]))
     if skill.get("power"):
-        bits.append(f"power {skill['power']}")
+        facts.append(f"Power {_number(skill['power'])}")
     if skill.get("cooldown"):
-        bits.append(f"cooldown {skill['cooldown']}s")
+        facts.append(f"Cooldown {skill['cooldown']}s")
     if skill.get("category"):
-        bits.append(str(skill["category"]))
+        facts.append(str(skill["category"]))
     if skill.get("rank") is not None:
-        bits.append(f"rank {skill['rank']}")
-    lines = [" · ".join(str(bit) for bit in bits)]
+        facts.append(f"Rank {skill['rank']}")
+    blocks: list[str] = [cardfmt.heading(str(skill["name"]), " · ".join(facts), emoji="✨")]
     if skill.get("description"):
-        lines.append(_clip(skill["description"], 400))
+        blocks.append(cardfmt.quote(cardfmt.clip(skill["description"], 360)))
     if skill.get("sources"):
-        lines.append(f"🍎 Sources: {skill['sources']}")
+        blocks.append(cardfmt.section("Sources", str(skill["sources"])))
     if pals:
-        more = f" (+{total_pals - len(pals)} more)" if total_pals > len(pals) else ""
-        lead = "Belongs to: " if kind == "partner" else "Known by: "
-        lines.append(f"🐾 {lead}{', '.join(pals[:10])}{more}")
-    lines.append(_footer())
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        lead = "Belongs to" if kind == "partner" else "Known by"
+        shown = pals[:10]
+        body = "\n".join(f"• {item}" for item in shown)
+        if total_pals > len(shown):
+            body += f"\n-# …and {total_pals - len(shown)} more Pals"
+        noun = "Pal" if total_pals == 1 else "Pals"
+        blocks.append(cardfmt.section(f"{lead} ({total_pals} {noun})", body))
+    return cardfmt.compose(blocks, _footer_text(), MAX_RESPONSE_CHARS)
 
 
 def format_breed(result: dict) -> str:
     if result.get("status") == "unknown":
         return (
-            f"🤷 I could not find a Pal named **{result.get('query', '')}** in the database. Check the spelling or use `/palworld search`."
+            f"🤷 I could not find a Pal named **{result.get('query', '')}** in the database. "
+            "Check the spelling or use `/palworld search`."
         )
     if result.get("status") == "unbreedable":
         parents = " × ".join(result.get("parents", []))
-        return f"🚫 **{parents}** cannot breed — one of them has no breeding power (legendary, boss-only or special Pals cannot breed)."
+        return _footer_block(
+            f"## 🚫 **{parents}**",
+            "cannot breed — one of them has no breeding power (legendary, boss-only or special Pals cannot breed).",
+        )
     if result.get("status") == "unique":
         parents, child = result["parents"], result["child"]
-        return "\n".join(
-            [
-                f"🥚 **{parents[0]}** × **{parents[1]}** → **{child}**",
-                "Fixed breeding combination in the game data.",
-                _footer(),
-            ]
-        )
+        blocks = [
+            cardfmt.heading(f"{parents[0]} × {parents[1]}", f"→ **{child}**", emoji="🥚"),
+            "Fixed breeding combination in the game data.",
+        ]
+        return _footer_block(*blocks)
     if result.get("status") == "rank":
         parents, child = result["parents"], result["child"]
         rank_a, rank_b = result["ranks"]
-        lines = [
-            f"🥚 **{parents[0]}** × **{parents[1]}** → **{child}**",
-            f"Average breeding power ({rank_a} + {rank_b}) / 2 = {result['target']:.0f}; closest Paldex breed is {child} ({result['child_rank']}).",
+        blocks = [
+            cardfmt.heading(f"{parents[0]} × {parents[1]}", f"→ **{child}**", emoji="🥚"),
+            f"Average breeding power: ({rank_a} + {rank_b}) / 2 = **{result['target']:.0f}**\n"
+            f"Closest breedable Pal at that power: {child} ({result['child_rank']}).",
         ]
         if result.get("ties", 1) > 1:
-            lines.append(
-                f"⚠️ {result['ties']} breeds tie at that distance — the game picks by internal order, so treat this as a best guess."
+            blocks.append(
+                f"⚠️ {result['ties']} Pals tie at that distance — the game breaks ties by internal order, so treat this as a best guess."
             )
-        lines.append(_footer())
-        return "\n".join(lines)
+        return _footer_block(*blocks)
     return None
+
+
+def _footer_block(*blocks: str) -> str:
+    return cardfmt.compose(list(blocks), _footer_text(), MAX_RESPONSE_CHARS)
 
 
 def format_search(results: dict[str, list[tuple[str, str]]], query: str) -> str | None:
     if not results:
         return None
-    lines = [f'🔎 **Palworld results for "{query}"**']
+    blocks: list[str] = [cardfmt.heading(f'Results for "{query}"', "Palworld catalog", emoji="🔎")]
     for kind, matches in results.items():
-        labels = ", ".join(f"**{name}**" + (f" _({blurb})_" if blurb and blurb != name else "") for name, blurb in matches)
-        lines.append(f"{kind}: {labels}")
-    lines.append("Full details: `/palworld pal`, `/palworld item`, `/palworld skill`.")
-    lines.append(_footer())
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        lines = cardfmt.bullets(
+            [f"**{name}**" + (f" — {blurb}" if blurb and blurb != name else "") for name, blurb in matches],
+            limit=6,
+        )
+        blocks.append(cardfmt.section(kind, lines))
+    blocks.append("-# Refine with `/palworld pal`, `/palworld item` or `/palworld skill`.")
+    return cardfmt.compose(blocks, _footer_text(), MAX_RESPONSE_CHARS)
 
 
 def format_stats(info: dict) -> str:
     if not info.get("ready"):
         return "🐾 Palworld database is not loaded yet — it builds in the background after start-up. Try again in a minute."
     synced = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(info.get("synced_at") or 0))
-    return "\n".join(
-        [
-            "🐾 **Palworld database**",
-            f"Pals {info['pals']:,} · items {info['items']:,} · skills {info['skills']:,} · recipes {info['recipes']:,}",
-            f"Game version {info['game_version']} · dataset extracted {info['extracted_at']} · indexed {synced}",
-            _footer(),
-        ]
-    )
+    blocks = [
+        cardfmt.heading("Palworld database", f"Game version {info['game_version']} · extracted {info['extracted_at']}", emoji="🐾"),
+        cardfmt.chunked(
+            [
+                f"Pals {info['pals']:,}",
+                f"Items {info['items']:,}",
+                f"Skills {info['skills']:,}",
+                f"Recipes {info['recipes']:,}",
+            ],
+            per_line=2,
+        ),
+        f"Indexed {synced} · refreshed automatically in the background",
+    ]
+    return cardfmt.compose(blocks, _footer_text(), MAX_RESPONSE_CHARS)
 
 
 INFO_TOPICS: dict[str, str] = {
@@ -1103,75 +1150,94 @@ INFO_TOPICS: dict[str, str] = {
 }
 
 
+def _info_card(title: str, emoji: str, blocks: list[str]) -> str:
+    return cardfmt.compose([cardfmt.heading(title, emoji=emoji), *blocks], _footer_text(), MAX_RESPONSE_CHARS)
+
+
 def format_info(topic: str, db: PalworldDatabase | None = None) -> str:
     info = (db.stats() if db else {}) or {}
     if topic == "elements":
         counts = db.element_counts() if db else []
-        listing = " · ".join(f"{name} {count}" for name, count in counts) or "no data yet"
-        return "\n".join(
+        listing = cardfmt.chunked([f"{name} {count}" for name, count in counts], per_line=4) or "no data yet"
+        return _info_card(
+            "Palworld elements",
+            "🔥",
             [
-                "🔥 **Palworld elements**",
                 "Every Pal and attack carries one or two elements; same-element attacks hit harder and some work slots are element-gated.",
                 listing,
-                _footer(),
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "work":
         counts = db.work_counts() if db else []
-        listing = " · ".join(f"{name} {count}" for name, count in counts) or "no data yet"
-        return "\n".join(
+        listing = cardfmt.chunked([f"{name} {count}" for name, count in counts], per_line=4) or "no data yet"
+        return _info_card(
+            "Work suitability",
+            "🛠️",
             [
-                "🛠️ **Work suitability**",
                 "Pals work at bases in slots such as Handiwork, Gathering, Mining and Watering; levels 1–4 set speed and unlock build tiers.",
                 listing,
-                _footer(),
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "breeding":
-        return "\n".join(
+        return _info_card(
+            "Breeding",
+            "🥚",
             [
-                "🥚 **Breeding**",
-                "Every breedable Pal has a breeding power value.",
-                "Fixed pairs listed in the game data always produce a specific child (for example Relaxaurus + Sparkit → Relaxaurus Lux).",
-                "Otherwise the child is the breedable Pal whose breeding power is closest to the average of the two parents.",
-                "Check a pair with `/palworld breed`. Pals also inherit skills from parents and can be enriched for higher stats.",
-                _footer(),
-            ]
-        )[:MAX_RESPONSE_CHARS]
+                cardfmt.bullets(
+                    [
+                        "Every breedable Pal has a breeding power value.",
+                        "Fixed pairs listed in the game data always produce a specific child "
+                        "(for example Relaxaurus + Sparkit → Relaxaurus Lux).",
+                        "Otherwise the child is the breedable Pal whose breeding power is closest to the average of the two parents.",
+                        "Pals inherit skills from parents and can be enriched for higher stats.",
+                    ]
+                ),
+                "Check a pair with `/palworld breed`.",
+            ],
+        )
     if topic == "stats":
-        return "\n".join(
+        return _info_card(
+            "Base stats",
+            "📊",
             [
-                "📊 **Base stats**",
-                "HP, melee attack, shot attack, defense, support and stamina are race values scaled around 100.",
-                "Run/ride/transport speed are movement values; food and stomach size set feeding intervals.",
-                "Work suitability and partner skills are usually the real reason to pick one Pal over another.",
+                cardfmt.bullets(
+                    [
+                        "HP, melee attack, shot attack, defense, support and stamina are race values scaled around 100.",
+                        "Run / ride / transport speed are movement values; food and stomach size set feeding intervals.",
+                        "Work suitability and partner skills are usually the real reason to pick one Pal over another.",
+                    ]
+                ),
                 "Look up any Pal with `/palworld pal`.",
-                _footer(),
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "commands":
-        return "\n".join(
+        return _info_card(
+            "Palworld commands",
+            "🎮",
             [
-                "🎮 **Palworld commands**",
-                "`/palworld pal` — Pal details: elements, stats, work suitability, partner skill, learned attacks, breeding power",
-                "`/palworld item` — item info plus its crafting recipe and where it is used",
-                "`/palworld skill` — active, passive and partner skill details and who learns them",
-                "`/palworld breed` — predicted offspring for two Pals",
-                "`/palworld search` — fuzzy search across Pals, items and skills",
-                "`/palworld random` — a random Pal",
-                "`/palworld info` — game mechanics explained",
-                "`/palworld status` — dataset version, record counts and sync state",
-                _footer(),
-            ]
-        )[:MAX_RESPONSE_CHARS]
-    return "\n".join(
+                cardfmt.bullets(
+                    [
+                        "`/palworld pal` — elements, stats, work suitability, partner skill, learned attacks, breeding power",
+                        "`/palworld item` — item info plus its crafting recipe and where it is used",
+                        "`/palworld skill` — active, passive and partner skill details and who learns them",
+                        "`/palworld breed` — predicted offspring for two Pals",
+                        "`/palworld search` — fuzzy search across Pals, items and skills",
+                        "`/palworld random` — a random Pal",
+                        "`/palworld info` — game mechanics explained",
+                        "`/palworld status` — dataset version, record counts and sync state",
+                    ],
+                    limit=10,
+                )
+            ],
+        )
+    return _info_card(
+        "About this database",
+        "🗂️",
         [
-            "🗂️ **About this database**",
             f"Game version {info.get('game_version', 'unknown')} · extracted {info.get('extracted_at', 'unknown')}",
             "Catalog: Pals, items, crafting recipes, active/passive/partner skills and fixed breeding pairs.",
             "Source: PalSphere community data dumps, extracted from the Palworld client data tables.",
-            "Licensed for non-commercial use with attribution; Palworld and its names are © Pocketpair, Inc.",
+            "Licensed for non-commercial use with attribution; Palworld and its names are © Pocketpair, Inc. "
             "Fetches are cached for a week and refreshed automatically, so the bot keeps working offline.",
-            _footer(),
-        ]
-    )[:MAX_RESPONSE_CHARS]
+        ],
+    )

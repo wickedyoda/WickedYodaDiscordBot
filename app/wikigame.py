@@ -24,6 +24,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
+from app import cardfmt
 from app.wikitext import MediaWikiClient, _clip, extract_summary, normalize_name, parse_params, strip_markup, template_spans
 
 MAX_RESPONSE_CHARS = 1950
@@ -983,75 +984,77 @@ def field_lines(fields: dict[str, str], *, limit: int = 12) -> list[str]:
 def format_entity(entity: dict, spec: GameSpec, limit: int = MAX_RESPONSE_CHARS) -> str:
     kind_spec = next((kind for kind in spec.kinds if kind.key == entity.get("kind")), None)
     label = kind_spec.label if kind_spec else str(entity.get("kind") or "entry").title()
-    lines: list[str] = []
+    emoji = kind_spec.emoji if kind_spec else spec.emoji
+    blocks: list[str] = []
     if entity.get("matched") == "fuzzy":
-        lines.append("🔎 No exact match for that name — showing the closest entry.")
-    lines.append(f"**{entity.get('name')}** — {label}")
+        blocks.append("-# 🔎 No exact match for that name — showing the closest entry.")
+    blocks.append(cardfmt.heading(str(entity.get("name")), label, emoji=emoji))
     if entity.get("summary"):
-        lines.append(_clip(entity["summary"], 320))
+        blocks.append(cardfmt.quote(cardfmt.clip(str(entity["summary"]), 320)))
     fields = entity.get("fields") or {}
     if isinstance(fields, str):
         try:
             fields = json.loads(fields)
         except json.JSONDecodeError:
             fields = {}
-    lines.extend(field_lines(fields))
-    lines.append(f"🔗 {entity.get('url', '')}")
-    footer = [spec.attribution]
+    shown = {label.strip().lower()}
+    lines = [line for line in field_lines(fields) if line.partition(": ")[2].strip().lower() not in shown]
+    if lines:
+        blocks.append(cardfmt.section("Details", "\n".join(lines)))
+    blocks.append(f"🔗 {entity.get('url', '')}")
     if spec.note:
-        footer.append(f"ℹ️ {spec.note}")
-    footer_text = "\n".join(footer)
-    body_budget = max(200, limit - len(footer_text) - 1)
-    head = "\n".join(lines)
-    if len(head) > body_budget:
-        head = head[: body_budget - 1].rstrip() + "…"
-    return f"{head}\n{footer_text}"[:limit]
+        blocks.append(f"-# ℹ️ {spec.note}")
+    return cardfmt.compose(blocks, spec.attribution, limit)
 
 
 def format_search(results: dict[str, list[tuple[str, str]]], query: str, spec: GameSpec) -> str | None:
     if not results:
         return None
-    lines = [f'🔎 **{spec.label} results for "{query}"**']
+    blocks: list[str] = [cardfmt.heading(f'Results for "{query}"', f"{spec.label} catalog", emoji="🔎")]
     for label, matches in results.items():
-        listing = ", ".join(f"**{name}**" + (f" _({blurb})_" if blurb else "") for name, blurb in matches)
-        lines.append(f"{label}: {listing}")
-    lines.append(f"Full record: `/{spec.key} <kind> <name>`.")
-    lines.append(spec.attribution)
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        rows = cardfmt.bullets(
+            [f"**{name}**" + (f" — {blurb}" if blurb else "") for name, blurb in matches],
+            limit=6,
+        )
+        blocks.append(cardfmt.section(label, rows))
+    blocks.append(f"-# Full record: `/{spec.key} <kind> <name>`.")
+    return cardfmt.compose(blocks, spec.attribution, MAX_RESPONSE_CHARS)
 
 
 def format_stats(info: dict, spec: GameSpec) -> str:
-    lines = [f"{spec.emoji} **{spec.label}** database"]
+    blocks: list[str] = []
     if not info.get("ready"):
-        lines.append("Not indexed yet — the wiki ingest runs automatically after start-up.")
-        return "\n".join(lines)
+        blocks = [cardfmt.heading(spec.label, "not indexed yet", emoji=spec.emoji)]
+        blocks.append("-# The wiki ingest runs automatically after start-up — try again in a minute.")
+        return cardfmt.compose(blocks, spec.attribution, MAX_RESPONSE_CHARS)
     counts = info.get("kinds") or {}
-    lines.append(f"Records: {info.get('entities', 0):,} from {info.get('pages_seen', 0):,} wiki pages")
-    if counts:
-        lines.append(" · ".join(f"{key} {value:,}" for key, value in sorted(counts.items(), key=lambda kv: -kv[1])))
-    lines.append(f"Indexed: {_age_label(info.get('collected_at'))}")
+    listing = cardfmt.chunked([f"{key} {int(value):,}" for key, value in sorted(counts.items(), key=lambda kv: -int(kv[1] or 0))], per_line=3)
+    subtitle = f"{info.get('entities', 0):,} records from {info.get('pages_seen', 0):,} wiki pages"
+    blocks.append(cardfmt.heading(spec.label, subtitle, emoji=spec.emoji))
+    if listing:
+        blocks.append(listing)
+    details = [f"Indexed {_age_label(info.get('collected_at'))}"]
     if info.get("upstream_marker"):
-        lines.append(f"Upstream marker: `{info['upstream_marker']}`")
+        details.append(f"upstream `{info['upstream_marker']}`")
+    blocks.append(" · ".join(details))
     if spec.note:
-        lines.append(f"ℹ️ {spec.note}")
-    lines.append(spec.attribution)
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        blocks.append(f"-# ℹ️ {spec.note}")
+    return cardfmt.compose(blocks, spec.attribution, MAX_RESPONSE_CHARS)
 
 
 def format_info(spec: GameSpec, info: dict | None = None) -> str:
-    lines = [f"{spec.emoji} **{spec.label}** — what you can look up:"]
+    counts = (info.get("kinds") or {}) if info and info.get("ready") else {}
+    lines = []
     for kind in spec.kinds:
-        count = ""
-        if info and info.get("ready"):
-            count = f" ({int((info.get('kinds') or {}).get(kind.key, 0)):,})"
-        lines.append(f"• `/{spec.key} {kind.key} <name>` — {kind.plural}{count}")
-    lines.append(f"• `/{spec.key} search <text>` — search every catalog")
-    lines.append(f"• `/{spec.key} random` — a random record")
-    lines.append(f"• `/{spec.key} status` — index freshness")
+        label = kind.plural if kind.key not in counts else f"{kind.plural} ({int(counts.get(kind.key, 0)):,})"
+        lines.append(f"`/{spec.key} {kind.key} <name>` — {label}")
+    lines.append(f"`/{spec.key} search <text>` — search every catalog")
+    lines.append(f"`/{spec.key} random` — a random record")
+    lines.append(f"`/{spec.key} status` — index freshness")
+    blocks = [cardfmt.heading(spec.label, "what you can look up", emoji=spec.emoji), cardfmt.bullets(lines, limit=16)]
     if spec.note:
-        lines.append(f"ℹ️ {spec.note}")
-    lines.append(spec.attribution)
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        blocks.append(f"-# ℹ️ {spec.note}")
+    return cardfmt.compose(blocks, spec.attribution, MAX_RESPONSE_CHARS)
 
 
 def _age_label(collected_at: Any) -> str:

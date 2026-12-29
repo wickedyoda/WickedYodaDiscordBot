@@ -331,7 +331,8 @@ def test_formatters_include_attribution_and_fit_discord(db: PalworldDatabase) ->
 
     skill = db.get_skill("egg bomb")
     pals, total = db.skill_pals(skill["key"])
-    assert "Known by: Cattiva Lv3, Lamball Lv1" in format_skill(skill, pals, total)
+    skill_text = format_skill(skill, pals, total)
+    assert "**Known by (2 Pals)**" in skill_text and "• Cattiva Lv3" in skill_text and "• Lamball Lv1" in skill_text
 
     breed_text = format_breed(db.breed("Lamball", "Cattiva"))
     assert len(breed_text) <= 1950
@@ -462,3 +463,16 @@ def test_autocomplete_choices_use_the_index(db: PalworldDatabase, monkeypatch) -
     assert all(choice.name == choice.value for choice in choices)
     assert bot_module.palworld_choices("items", "bread")[0].name == "Bread"
     assert bot_module.palworld_choices("pals", "qqqqq") == []
+
+
+def test_pal_card_is_split_into_scannable_sections(db: PalworldDatabase) -> None:
+    pal = db.get_pal("Lamball")
+    text = format_pal(pal, db.pal_skill_list(pal["codename"]))
+    lines = text.splitlines()
+    assert lines[0] == "## 🐾 **Lamball**"
+    for heading in ("**Stats**", "**Movement**", "**Work suitability**", "**Skills**", "**Breeding**"):
+        assert heading in lines, heading
+    assert any(line.startswith("• `Lv") for line in lines)  # one skill per bullet
+    assert "HP 70" in text and "Melee 100" in text
+    assert text.splitlines()[-1].startswith("-# Data: [PalSphere](<https://palsphere.app>)")  # dim footer, embed suppressed
+    assert "–" not in text  # no stray en-dashes from old labels

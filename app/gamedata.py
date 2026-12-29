@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
+from app import cardfmt
+
 MODES: tuple[str, ...] = ("auto", "check", "full")
 Mode = Literal["auto", "check", "full"]
 
@@ -357,33 +359,39 @@ class GameDataRegistry:
 
 
 def format_snapshot(snapshot: dict, policy: RefreshPolicy) -> str:
-    label = f"{snapshot['emoji']} **{snapshot['label']}**"
+    emoji = str(snapshot.get("emoji") or "🎮")
     if not snapshot["ready"]:
-        return f"{label}: not indexed yet ({snapshot.get('counts') or 'pending'}). Auto refresh: {'on' if policy.auto_refresh else 'off'}"
-    bits = []
-    for key, value in sorted(snapshot["counts"].items()):
-        if isinstance(value, int):
-            bits.append(f"{key} {value:,}")
-    extra = snapshot.get("extra") or {}
-    version = extra.get("game_version") or extra.get("latest_revision") or ""
-    age = snapshot.get("age_seconds")
-    lines = [f"{label}: " + (f"{version} · " if version else "") + ", ".join(bits[:8])]
-    lines.append(
-        "Indexed {when} ago{stale}".format(
-            when=_human_age(age) if age is not None else "unknown",
-            stale=" · **stale**" if snapshot.get("stale") else "",
+        return cardfmt.heading(
+            str(snapshot["label"]), f"not indexed yet · auto refresh {'on' if policy.auto_refresh else 'off'}", emoji=emoji
         )
-    )
-    lines.append(f"Last refresh action: {snapshot['last_action']} → {snapshot['last_result'] or '—'}")
+    extra = snapshot.get("extra") or {}
+    version = str(extra.get("game_version") or extra.get("latest_revision") or "")
+    age = snapshot.get("age_seconds")
+    facts = [f"indexed {_human_age(age)} ago" if age is not None else "age unknown"]
+    if snapshot.get("stale"):
+        facts.append("**stale**")
+    if version:
+        facts.insert(0, version)
+    blocks = [cardfmt.heading(str(snapshot["label"]), " · ".join(facts), emoji=emoji)]
+    counts = snapshot.get("counts") or {}
+    kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
+    bits: list[str] = []
+    if kinds:
+        bits.extend(f"{key} {int(value):,}" for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0)))
+    else:
+        bits.extend(f"{key} {value:,}" for key, value in sorted(counts.items()) if isinstance(value, int))
+    if bits:
+        blocks.append(cardfmt.chunked(bits, per_line=4))
+    blocks.append(f"Last refresh: **{snapshot['last_action']}** → {snapshot['last_result'] or '—'}")
     marker = str(snapshot.get("upstream_known") or "").strip('"')
     if marker:
-        lines.append(f"Upstream marker: `{marker[:60]}`")
+        blocks.append(f"Upstream marker: `{marker[:60]}`")
     if snapshot.get("shared_with"):
-        lines.append(f"Shared catalog with `{snapshot['shared_with']}`")
+        blocks.append(f"Shared catalog with `{snapshot['shared_with']}`")
     elif snapshot.get("monthly_rebuild"):
         state = "**due**" if snapshot.get("monthly_due") else f"done for {snapshot.get('monthly_period')}"
-        lines.append(f"Monthly rebuild: {state} (automatic on the 1st)")
-    return "\n".join(lines)
+        blocks.append(f"Monthly rebuild: {state} (automatic on the 1st)")
+    return cardfmt.card(blocks)[:1950]
 
 
 def format_overview(registry: GameDataRegistry) -> str:

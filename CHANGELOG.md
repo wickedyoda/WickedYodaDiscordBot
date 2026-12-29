@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reworked every game-data response into a scannable Discord card (`app/cardfmt.py`): an `##` heading
+  with the name, a subtitle line of key facts, bold section labels separated by blank lines, short
+  value lists packed three to a line, skills and item lists as bullets, quotes for descriptions, and a
+  dim `-#` footer. Attribute links are wrapped in `<…>` so Discord no longer renders a link-preview card
+  under the message. The footer can no longer be truncated when a record is long.
+
 - Added seven wiki-backed game catalogs with their own slash-command groups and autocomplete:
   `/r6s` (operators, weapons, gadgets, maps), `/gtav` (vehicles, weapons, characters, locations,
   missions), `/skyrim` (weapons, armor, items, spells, quests, locations, characters), `/arkse` and
