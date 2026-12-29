@@ -23,6 +23,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -8514,14 +8515,8 @@ palworld_group = app_commands.Group(name="palworld", description="Palworld Pals,
 PALWORLD_INFO_CHOICES = [app_commands.Choice(name=key.title(), value=key) for key in INFO_TOPICS]
 
 
-def palworld_choices(table: str, current: str, limit: int = 25) -> list[app_commands.Choice[str]]:
-    """Autocomplete names from a Palworld catalog; empty while the index is loading."""
-    if not PALWORLD_DB.ready():
-        return []
-    try:
-        names = PALWORLD_DB.suggestions(table, current or "", limit)
-    except sqlite3.Error:
-        return []
+def build_command_choices(names: Iterable[str], limit: int = 25) -> list[app_commands.Choice[str]]:
+    """Turn suggestion names into de-duplicated, length-capped Discord choices."""
     choices: list[app_commands.Choice[str]] = []
     seen: set[str] = set()
     for name in names:
@@ -8530,17 +8525,40 @@ def palworld_choices(table: str, current: str, limit: int = 25) -> list[app_comm
             continue
         seen.add(label.casefold())
         choices.append(app_commands.Choice(name=label, value=label))
-    return choices[:limit]
+        if len(choices) >= limit:
+            break
+    return choices
+
+
+async def reply_index_unavailable(interaction: discord.Interaction, *, emoji: str, label: str, detail: str, verb: str) -> None:
+    """Shared 'the index is still building' notice for every game database."""
+    await reply_ephemeral(
+        interaction,
+        f"{emoji} The {label} database is not available yet ({detail}). It {verb} automatically — try again in a minute.",
+    )
+
+
+def palworld_choices(table: str, current: str, limit: int = 25) -> list[app_commands.Choice[str]]:
+    """Autocomplete names from a Palworld catalog; empty while the index is loading."""
+    if not PALWORLD_DB.ready():
+        return []
+    try:
+        names = PALWORLD_DB.suggestions(table, current or "", limit)
+    except sqlite3.Error:
+        return []
+    return build_command_choices(names, limit)
 
 
 async def require_palworld_ready(interaction: discord.Interaction) -> bool:
     """Reply with a status note when the Palworld index is unavailable."""
     if PALWORLD_DB.ready():
         return True
-    detail = PALWORLD_DB.status_detail or "the index is still building"
-    await reply_ephemeral(
+    await reply_index_unavailable(
         interaction,
-        f"🐾 The Palworld database is not available yet ({detail}). It retries automatically — try again in a minute.",
+        emoji="🐾",
+        label="Palworld",
+        detail=PALWORLD_DB.status_detail or "the index is still building",
+        verb="retries",
     )
     return False
 
@@ -8744,24 +8762,18 @@ def oncehuman_choices(kind: str | None, current: str, limit: int = 25) -> list[a
         names = ONCEHUMAN_DB.suggestions(current or "", (kind,) if kind else None, limit)
     except sqlite3.Error:
         return []
-    choices: list[app_commands.Choice[str]] = []
-    seen: set[str] = set()
-    for name in names:
-        label = str(name)[:100]
-        if not label or label.casefold() in seen:
-            continue
-        seen.add(label.casefold())
-        choices.append(app_commands.Choice(name=label, value=label))
-    return choices[:limit]
+    return build_command_choices(names, limit)
 
 
 async def require_oncehuman_ready(interaction: discord.Interaction) -> bool:
     if ONCEHUMAN_DB.ready():
         return True
-    detail = ONCEHUMAN_DB.status_detail or "the wiki index is still building"
-    await reply_ephemeral(
+    await reply_index_unavailable(
         interaction,
-        f"🧟 The Once Human database is not available yet ({detail}). It syncs automatically — try again in a minute.",
+        emoji="🧟",
+        label="Once Human",
+        detail=ONCEHUMAN_DB.status_detail or "the wiki index is still building",
+        verb="syncs",
     )
     return False
 
@@ -9036,15 +9048,18 @@ def wiki_game_choices(db: wg.WikiGameDatabase, kind_key: str | None, current: st
         names = db.suggestions(current or "", (kind_key,) if kind_key else None, limit)
     except sqlite3.Error:
         return []
-    choices: list[app_commands.Choice[str]] = []
-    seen: set[str] = set()
-    for name in names:
-        label = str(name)[:100]
-        if not label or label.casefold() in seen:
-            continue
-        seen.add(label.casefold())
-        choices.append(app_commands.Choice(name=label, value=label))
-    return choices[:limit]
+    return build_command_choices(names, limit)
+
+
+async def ensure_wiki_game_ready(interaction: discord.Interaction, db: wg.WikiGameDatabase, spec: wg.GameSpec) -> bool:
+    """Reply with a status note while a wiki game index is still building."""
+    if db.ready():
+        return True
+    await reply_ephemeral(
+        interaction,
+        f"{spec.emoji} The {spec.label} database is still building — the wiki sync runs on its own, try again in a minute.",
+    )
+    return False
 
 
 async def wiki_game_lookup(
@@ -9058,11 +9073,7 @@ async def wiki_game_lookup(
 ) -> None:
     if not await ensure_interaction_command_access(interaction, command_key):
         return
-    if not db.ready():
-        await reply_ephemeral(
-            interaction,
-            f"{spec.emoji} The {spec.label} database is still building — the wiki sync runs on its own, try again in a minute.",
-        )
+    if not await ensure_wiki_game_ready(interaction, db, spec):
         return
     needle = (query or "").strip()
     if not needle:
@@ -9132,8 +9143,7 @@ def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> a
         command_key = f"{spec.key}_search"
         if not await ensure_interaction_command_access(interaction, command_key):
             return
-        if not db.ready():
-            await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} database is still building — try again in a minute.")
+        if not await ensure_wiki_game_ready(interaction, db, spec):
             return
         needle = (query or "").strip()
         if not needle:
@@ -9152,8 +9162,7 @@ def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> a
         command_key = f"{spec.key}_random"
         if not await ensure_interaction_command_access(interaction, command_key):
             return
-        if not db.ready():
-            await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} database is still building — try again in a minute.")
+        if not await ensure_wiki_game_ready(interaction, db, spec):
             return
         entity = await asyncio.to_thread(db.random_entity)
         if entity is None:

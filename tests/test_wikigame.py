@@ -373,3 +373,16 @@ def test_format_entity_never_truncates_the_attribution(tmp_path) -> None:
 def test_image_style_fields_are_dropped_from_rendering() -> None:
     lines = wg.field_lines({"front image": "Adder-GTAV-front.png", "rear image": "x.png", "price": "$1,000,000"})
     assert lines == ["Price: $1,000,000"]
+
+
+def test_both_wiki_indexes_share_the_sqlite_store_base() -> None:
+    from app.oncehuman import OnceHumanDatabase
+    from app.wikiindex import WikiIndexStore
+
+    assert issubclass(WikiGameDatabase, WikiIndexStore)
+    assert issubclass(OnceHumanDatabase, WikiIndexStore)
+    # the shared base owns the query plumbing; each index keeps its own hydrate/schema
+    for name in ("_connect", "close", "ready", "metadata", "set_meta", "suggestions", "random_entity"):
+        assert name in WikiIndexStore.__dict__, name
+        assert name not in WikiGameDatabase.__dict__, name
+        assert name not in OnceHumanDatabase.__dict__, name
