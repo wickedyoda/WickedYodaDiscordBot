@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app import cardfmt
+from app.wikiindex import WikiIndexStore
 from app.wikitext import MediaWikiClient, _clip, extract_summary, normalize_name, parse_params, strip_markup, template_spans
 
 MAX_RESPONSE_CHARS = 1950
@@ -448,7 +449,7 @@ def _acceptable_title(title: str) -> bool:
     return not any(pattern.search(title) for pattern in _SKIP_TITLE_PATTERNS)
 
 
-class WikiGameDatabase:
+class WikiGameDatabase(WikiIndexStore):
     """SQLite index over one game's wiki categories."""
 
     def __init__(
@@ -472,19 +473,6 @@ class WikiGameDatabase:
 
     # ------------------------------------------------------------------ plumbing
 
-    def _connect(self) -> sqlite3.Connection:
-        with self._lock:
-            if self._conn is None:
-                self._conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
-                self._conn.row_factory = sqlite3.Row
-            return self._conn
-
-    def close(self) -> None:
-        with self._lock:
-            if self._conn is not None:
-                self._conn.close()
-                self._conn = None
-
     @property
     def status(self) -> str:
         return self._status
@@ -492,15 +480,6 @@ class WikiGameDatabase:
     @property
     def status_detail(self) -> str:
         return self._status_detail
-
-    def ready(self) -> bool:
-        try:
-            conn = self._connect()
-            with self._lock:
-                row = conn.execute("SELECT COUNT(*) AS n FROM entities").fetchone()
-        except sqlite3.Error:
-            return False
-        return bool(row and row["n"])
 
     # ------------------------------------------------------------------ ingest
 
@@ -603,13 +582,17 @@ class WikiGameDatabase:
         if not pages and errors:
             raise RuntimeError(errors[0])
 
-        by_kind_actual: dict[str, list[str]] = {kind.key: [] for kind in self.spec.kinds}
+        # Map configured titles onto the titles the API actually returned in O(n) —
+        # a nested scan is ~90 s for a Skyrim-sized catalog.
+        by_norm = {normalize_name(title): title for title in pages}
+        by_kind_actual: dict[str, list[str]] = {}
         for kind_key, titles in kind_titles.items():
+            resolved: list[str] = []
             for title in titles:
-                for fetched_title in pages:
-                    if normalize_name(fetched_title) == normalize_name(title):
-                        by_kind_actual[kind_key].append(fetched_title)
-                        break
+                fetched_title = by_norm.get(normalize_name(title))
+                if fetched_title:
+                    resolved.append(fetched_title)
+            by_kind_actual[kind_key] = resolved
         payload = {
             "spec_format": self.spec.key,
             "collected_at": int(time.time()),
@@ -757,20 +740,6 @@ class WikiGameDatabase:
         except Exception:  # noqa: BLE001 - a failed probe means "unknown"
             return ""
 
-    def set_meta(self, key: str, value: str) -> None:
-        conn = self._connect()
-        with self._lock, conn:
-            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(value)))
-
-    def metadata(self) -> dict[str, str]:
-        try:
-            conn = self._connect()
-            with self._lock:
-                rows = conn.execute("SELECT key, value FROM meta").fetchall()
-        except sqlite3.Error:
-            return {}
-        return {row["key"]: row["value"] for row in rows}
-
     def stats(self) -> dict:
         meta = self.metadata()
         try:
@@ -836,44 +805,6 @@ class WikiGameDatabase:
             entity["fields"] = {}
         return entity
 
-    def suggestions(self, query: str, kinds: tuple[str, ...] | None = None, limit: int = 25) -> list[str]:
-        conn = self._connect()
-        norm = normalize_name(query)
-        scope = ""
-        params: list[Any] = []
-        if kinds:
-            scope = " AND kind IN (" + ",".join("?" for _ in kinds) + ")"
-            params = list(kinds)
-        with self._lock:
-            if not norm:
-                rows = conn.execute(
-                    f"SELECT name FROM entities WHERE 1=1{scope} GROUP BY name ORDER BY name LIMIT ?", params + [limit]
-                ).fetchall()
-                return [row["name"] for row in rows]
-            names: list[str] = []
-            for clause in (f"{norm}%", f"%{norm}%"):
-                remaining = limit - len(names)
-                if remaining <= 0:
-                    break
-                rows = conn.execute(
-                    f"""
-                    SELECT name, MIN(length(name_norm)) AS closeness FROM entities
-                    WHERE name_norm LIKE ?{scope} GROUP BY name ORDER BY closeness, name LIMIT ?
-                    """,
-                    [clause, *params, remaining],
-                ).fetchall()
-                names.extend(row["name"] for row in rows if row["name"] not in names)
-            if not names:
-                lookup = {
-                    row["name_norm"]: row["name"]
-                    for row in conn.execute(
-                        f"SELECT name_norm, MAX(name) AS name FROM entities WHERE 1=1{scope} GROUP BY name_norm", params
-                    ).fetchall()
-                }
-                for match in difflib.get_close_matches(norm, list(lookup), n=limit, cutoff=0.6):
-                    names.append(lookup[match])
-        return names[:limit]
-
     def search(self, query: str, limit: int = 6) -> dict[str, list[tuple[str, str]]]:
         conn = self._connect()
         norm = normalize_name(query)
@@ -903,15 +834,6 @@ class WikiGameDatabase:
         with self._lock:
             rows = conn.execute(f"SELECT * FROM entities WHERE kind = ? {self._ORDER} LIMIT ?", (kind, limit)).fetchall()
         return [self._hydrate(row) for row in rows]
-
-    def random_entity(self, kind: str | None = None) -> dict | None:
-        conn = self._connect()
-        with self._lock:
-            if kind:
-                row = conn.execute("SELECT * FROM entities WHERE kind = ? ORDER BY RANDOM() LIMIT 1", (kind,)).fetchone()
-            else:
-                row = conn.execute("SELECT * FROM entities ORDER BY RANDOM() LIMIT 1").fetchone()
-        return self._hydrate(row) if row else None
 
     def kind_counts(self) -> dict[str, int]:
         try:
@@ -1064,15 +986,13 @@ class GameDatabaseSet:
         return self.databases.get(key)
 
 
-def build_databases(base_dir: str, *, client_factory: Any = None) -> GameDatabaseSet:
+def build_databases(base_dir: str) -> GameDatabaseSet:
     """Create one :class:`WikiGameDatabase` per spec under ``base_dir``."""
     out = GameDatabaseSet()
     for spec in DATABASE_SPECS:
-        client = client_factory(spec) if client_factory else None
         out.databases[spec.key] = WikiGameDatabase(
             spec,
             os.path.join(base_dir, f"{spec.key}.db"),
             cache_dir=os.path.join(base_dir, f"{spec.key}_raw"),
-            client=client,
         )
     return out

@@ -5264,6 +5264,33 @@ def create_app(
             selected_dnd_category_id=selected_dnd_category_id,
         )
 
+    def _game_card_view(item: dict) -> dict:
+        """Attach the badge counts, age label and kind rows the game-data templates render."""
+        counts = item.get("counts") or {}
+        count_list = [
+            {"label": key.replace("_", " ").title(), "value": f"{value:,}"}
+            for key, value in sorted(counts.items(), key=lambda kv: -kv[1])
+            if isinstance(value, int)
+        ]
+        extra = item.get("extra") or {}
+        kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
+        kind_rows = [{"key": str(key), "count": int(value or 0)} for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))]
+        if kind_rows:
+            count_list = [{"label": row["key"].title(), "value": f"{row['count']:,}"} for row in kind_rows] + count_list
+        age = item.get("age_seconds")
+        if not age:
+            age_label = "never"
+        elif age < 5400:
+            age_label = f"{age // 60} min"
+        elif age < 172800:
+            age_label = f"{age // 3600} h"
+        else:
+            age_label = f"{age // 86400} d"
+        item["count_list"] = count_list
+        item["age_label"] = age_label
+        item["kind_rows"] = kind_rows
+        return item
+
     @app.route("/admin/gamedata", methods=["GET", "POST"])
     @login_required
     def gamedata_page():
@@ -5276,24 +5303,7 @@ def create_app(
             mode = str(request.form.get("mode", "auto")).strip()
             result = _call_refresh_game_data(actor, game, mode)
         payload = _call_get_game_data()
-        games = [item for item in (payload.get("games") or []) if isinstance(item, dict)]
-        for item in games:
-            counts = item.get("counts") or {}
-            item["count_list"] = [
-                {"label": key.replace("_", " ").title(), "value": f"{value:,}"}
-                for key, value in sorted(counts.items(), key=lambda kv: -kv[1])
-                if isinstance(value, int)
-            ]
-            extra = item.get("extra") or {}
-            kinds = extra.get("kinds") or {}
-            if isinstance(kinds, dict) and kinds:
-                item["count_list"] = [
-                    {"label": str(k).title(), "value": f"{v:,}"} for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])
-                ] + item["count_list"]
-            age = item.get("age_seconds")
-            item["age_label"] = (
-                "never" if not age else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
-            )
+        games = [_game_card_view(item) for item in (payload.get("games") or []) if isinstance(item, dict)]
         return _render_page(
             "gamedata",
             "Game Data",
@@ -5320,24 +5330,12 @@ def create_app(
         game = next((item for item in games if item.get("key") == game_key), None)
         if game is None:
             abort(404)
-        counts = game.get("counts") or {}
-        game["count_list"] = [
-            {"label": key.replace("_", " ").title(), "value": f"{value:,}"}
-            for key, value in sorted(counts.items(), key=lambda kv: -kv[1])
-            if isinstance(value, int)
-        ]
-        age = game.get("age_seconds")
-        game["age_label"] = (
-            "never" if not age else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
-        )
-        extra = game.get("extra") or {}
-        kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
-        kind_rows = [{"key": str(key), "count": int(value or 0)} for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))]
+        game = _game_card_view(game)
         return _render_page(
             "gamedata_game",
             f"{game.get('label')} data",
             game=game,
-            kind_rows=kind_rows,
+            kind_rows=game["kind_rows"],
             events=list(reversed((payload.get("history") or {}).get(game_key) or []))[:12],
             data_policy=payload.get("policy") or {},
             ok=bool(payload.get("ok")),

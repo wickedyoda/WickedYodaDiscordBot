@@ -912,10 +912,6 @@ def _footer_text(extra: str = "") -> str:
     return f"{ATTRIBUTION}{' · ' + extra if extra else ''}"
 
 
-def _footer(extra: str = "") -> str:
-    return cardfmt.footer(_footer_text(extra))
-
-
 def _skill_line(skill: dict) -> str:
     level = f"`Lv{skill['level']}`" if skill.get("level") is not None else "`—`"
     return f"{level} **{skill.get('name')}** — {skill.get('element') or '—'} · {_number(skill.get('power') or 0)} pw"

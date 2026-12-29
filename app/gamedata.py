@@ -109,7 +109,7 @@ class GameEntry:
     key: str
     label: str
     emoji: str
-    source: Any
+    source: GameDataSource
     commands: tuple[str, ...] = ()
     shared_with: str = ""
     note: str = ""

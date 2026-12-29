@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Code cleanup for the game-data stack: the O(n²) title mapping in the wiki ingest (≈90 s for a
+  Skyrim-sized catalog) is now an O(n) dict lookup; the SQLite connection/meta/suggestion plumbing shared
+  by Once Human and the seven wiki catalogs lives once in `app/wikiindex.py`; duplicated autocomplete,
+  "index still building" and web-admin game-card helpers were folded into one function each; removed the
+  dead `_footer` helper and the unused `build_databases(client_factory=…)` seam.
+
 - Reworked every game-data response into a scannable Discord card (`app/cardfmt.py`): an `##` heading
   with the name, a subtitle line of key facts, bold section labels separated by blank lines, short
   value lists packed three to a line, skills and item lists as bullets, quotes for descriptions, and a
