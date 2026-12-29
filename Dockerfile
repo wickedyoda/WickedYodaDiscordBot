@@ -32,6 +32,7 @@ COPY dnd /app/dnd
 COPY scripts/entrypoint.sh /app/entrypoint.sh
 COPY scripts/migrate_db.sh /app/scripts/migrate_db.sh
 COPY static/ /app/webui/static/
+COPY wiki /app/wiki
 RUN mkdir -p /app/data /logs /app/scripts \
     && useradd --create-home --shell /usr/sbin/nologin botuser \
     && chown -R botuser:botuser /app /logs \
