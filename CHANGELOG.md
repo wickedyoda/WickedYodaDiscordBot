@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Docs: added the wiki's **Game Data** page (`wiki/Game-Data.md`) covering all nine datasets, their sources
+  and licences, the lookup/response rules, refresh modes, monthly rebuild, `/admin/gamedata` panels, env
+  vars and how to add a game; linked it from Home, the sidebar and the Web Admin page; added explicit
+  source links and rightsholder credits for PalSphere, the Once Human, Rainbow Six, GTA, Elder Scrolls, ARK,
+  R.E.P.O. and Civilization wikis in the README and Command Reference.
+
 - Code cleanup for the game-data stack: the O(n²) title mapping in the wiki ingest (≈90 s for a
   Skyrim-sized catalog) is now an O(n) dict lookup; the SQLite connection/meta/suggestion plumbing shared
   by Once Human and the seven wiki catalogs lives once in `app/wikiindex.py`; duplicated autocomplete,

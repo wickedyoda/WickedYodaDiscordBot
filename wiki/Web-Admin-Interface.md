@@ -44,6 +44,8 @@ The web admin is served by `web_admin.py`/`webui/app.py` and is mobile-friendly.
 - Random user: `/admin/random-user`
 - Member activity: `/admin/member-activity`
 - Moderation: `/admin/moderation`
+- Game Data: `/admin/gamedata`
+- Game Data control panel: `/admin/gamedata/<game>`
 - Moderation cases: `/admin/moderation/cases`
 - Moderation cases export: `/admin/moderation/cases/export`
 - Reddit feeds: `/admin/reddit`
@@ -161,6 +163,19 @@ Related env vars:
 - `SPICY_PROMPTS_REPO_BRANCH`
 - `SPICY_PROMPTS_MANIFEST_PATH`
 - `SPICY_PROMPTS_REQUEST_TIMEOUT_SECONDS`
+
+## Game Data
+
+- **Game Data** at `/admin/gamedata` lists every dataset (Palworld, Once Human, Rainbow 6 Siege, GTA V,
+  Skyrim, ARK SE/SA, R.E.P.O., Civilization VI) with badges, record counts, index age, last refresh outcome
+  and upstream marker.
+- **Per-game control panel** at `/admin/gamedata/<game>` adds a *Records by kind* table (with the slash
+  command per kind), the monthly rebuild state, the last 12 refresh events, and its own buttons.
+- Buttons on both pages: `Check upstream` (runs inline; reports whether the source changed),
+  `Auto refresh` and `Full rebuild` (queued on the bot loop, the page returns immediately).
+- Rebuilds and checks are written to the admin action history. The monthly rebuild (1st of the month,
+  `GAME_DATA_MONTHLY_REBUILD` / `GAME_DATA_TIMEZONE`) and the background probe loop continue independently
+  of the web UI. Full reference: [Game Data](Game-Data.md).
 
 ## Restart Control
 

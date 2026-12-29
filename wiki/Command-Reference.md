@@ -1,6 +1,6 @@
 # Command Reference
 
-Last Updated: 2026-07-28
+Last Updated: 2026-12-29
 
 Guild-scoped slash commands currently registered in `bot.py`.
 
@@ -786,6 +786,14 @@ typos and falls back to the closest entry with a "no exact match" note. Every
 response links the source page and carries the wiki attribution line. Data is
 fetched at runtime from the community wiki (`api.php` only) and cached outside
 the image — nothing is redistributed in the repository.
+
+Sources and credit: [Rainbow Six Wiki](https://rainbowsix.fandom.com) and
+[GTA Wiki](https://gta.fandom.com) and [Elder Scrolls Wiki](https://elderscrolls.fandom.com)
+and [Civilization Wiki](https://civilization.fandom.com) and [R.E.P.O. Wiki](https://repogame.fandom.com)
+are CC BY-SA; the [ARK Wiki](https://ark.fandom.com) is CC BY-NC-SA (both ARK editions share its
+catalog). Game names are their owners' trademarks — Rainbow Six Siege © Ubisoft, Grand Theft Auto V ©
+Rockstar Games, Skyrim © Bethesda Softworks, ARK © Studio Wildcard, R.E.P.O. © semiwork, Civilization VI ©
+Firaxis Games/2K. Full credits and licence notes: [Game Data](Game-Data.md).
 
 ### `/r6s` — Rainbow 6 Siege
 

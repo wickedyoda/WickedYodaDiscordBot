@@ -319,16 +319,27 @@ This project is licensed under the **GNU General Public License v3.0** (code onl
 
 Game catalog data is fetched at runtime and never redistributed with this repository:
 
-- **Palworld** — `/palworld` reads the PalSphere datasets (https://palsphere.app), licensed
-  for non-commercial use with attribution; Palworld is © Pocketpair, Inc.
-- **Once Human** — `/oncehuman` reads the community wiki on Fandom through its MediaWiki API
-  (CC BY-SA); parsed records are cached at runtime, extracts stay short, and every response
-  links the source page. Once Human is © Starry Studio / NetEase Games.
-- **Rainbow 6 Siege, GTA V, Skyrim, ARK, R.E.P.O., Civilization VI** — the `/<game>` commands
-  read each game's community wiki through its MediaWiki API: Rainbow Six Wiki, GTA Wiki, Elder
-  Scrolls Wiki, Civilization Wiki and R.E.P.O. Wiki are CC BY-SA, the ARK Wiki is CC BY-NC-SA.
-  Parsed records are cached at runtime and every response links the source page and carries the
-  wiki attribution.
+- **Palworld** — `/palworld` reads the PalSphere datasets at [palsphere.app](https://palsphere.app),
+  licensed for non-commercial use with attribution; Palworld and its names are © Pocketpair, Inc.
+- **Once Human** — `/oncehuman` reads the community wiki at
+  [once-human.fandom.com](https://once-human.fandom.com) through its MediaWiki API (CC BY-SA);
+  parsed records are cached at runtime, extracts stay short, and every response links the source page.
+  Once Human is © Starry Studio / NetEase Games.
+- **Rainbow 6 Siege** — `/r6s` reads the [Rainbow Six Wiki](https://rainbowsix.fandom.com) (CC BY-SA).
+  Tom Clancy's Rainbow Six Siege is © Ubisoft Entertainment.
+- **Grand Theft Auto V** — `/gtav` reads the [GTA Wiki](https://gta.fandom.com) (CC BY-SA).
+  Grand Theft Auto V is © Rockstar Games.
+- **Skyrim** — `/skyrim` reads the [Elder Scrolls Wiki](https://elderscrolls.fandom.com) (CC BY-SA).
+  The Elder Scrolls V: Skyrim is © Bethesda Softworks.
+- **ARK: Survival Evolved / Survival Ascended** — `/arkse` and `/arksa` read the
+  [ARK Wiki](https://ark.fandom.com) (CC BY-NC-SA; both editions share one catalog). ARK is © Studio Wildcard.
+- **R.E.P.O.** — `/repo` reads the [R.E.P.O. Wiki](https://repogame.fandom.com) (CC BY-SA). R.E.P.O. is © semiwork.
+- **Civilization VI** — `/civ6` reads the [Civilization Wiki](https://civilization.fandom.com) (CC BY-SA).
+  Sid Meier's Civilization VI is © Firaxis Games / 2K.
+
+Parsed wiki records are cached under `DATA_DIR` at runtime; every response links the source page and carries
+the wiki attribution line plus the game's rightsholder credit. Full source/credit detail:
+[the repo wiki's Game Data page](wiki/Game-Data.md).
 
 ```text
 SPDX-License-Identifier: GPL-3.0-only
