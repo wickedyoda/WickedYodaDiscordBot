@@ -5328,16 +5328,11 @@ def create_app(
         ]
         age = game.get("age_seconds")
         game["age_label"] = (
-            "never"
-            if not age
-            else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
+            "never" if not age else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
         )
         extra = game.get("extra") or {}
         kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
-        kind_rows = [
-            {"key": str(key), "count": int(value or 0)}
-            for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))
-        ]
+        kind_rows = [{"key": str(key), "count": int(value or 0)} for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))]
         return _render_page(
             "gamedata_game",
             f"{game.get('label')} data",

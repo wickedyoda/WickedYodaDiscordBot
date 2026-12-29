@@ -982,7 +982,9 @@ def format_pal(pal: dict, skills: list[dict], limit: int = MAX_RESPONSE_CHARS) -
     if pal.get("passives"):
         blocks.append(cardfmt.section("Innate passives", str(pal["passives"])))
     if skills:
-        blocks.append(cardfmt.section("Skills", cardfmt.bullets([_skill_line(skill) for skill in skills], limit=8, overflow_label="more skills")))
+        blocks.append(
+            cardfmt.section("Skills", cardfmt.bullets([_skill_line(skill) for skill in skills], limit=8, overflow_label="more skills"))
+        )
     breeding: list[str] = []
     if pal.get("combi_rank"):
         breeding.append(f"Breeding power {pal['combi_rank']}")
@@ -1070,8 +1072,7 @@ def format_skill(skill: dict, pals: list[str], total_pals: int) -> str:
 def format_breed(result: dict) -> str:
     if result.get("status") == "unknown":
         return (
-            f"🤷 I could not find a Pal named **{result.get('query', '')}** in the database. "
-            "Check the spelling or use `/palworld search`."
+            f"🤷 I could not find a Pal named **{result.get('query', '')}** in the database. Check the spelling or use `/palworld search`."
         )
     if result.get("status") == "unbreedable":
         parents = " × ".join(result.get("parents", []))

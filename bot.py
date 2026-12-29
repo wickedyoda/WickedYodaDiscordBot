@@ -9028,9 +9028,7 @@ bot.tree.add_command(gamedata_group)
 # ---------------------------------------------------------------- wiki game catalogs
 
 
-def wiki_game_choices(
-    db: wg.WikiGameDatabase, kind_key: str | None, current: str, limit: int = 25
-) -> list[app_commands.Choice[str]]:
+def wiki_game_choices(db: wg.WikiGameDatabase, kind_key: str | None, current: str, limit: int = 25) -> list[app_commands.Choice[str]]:
     """Autocomplete names from one wiki game index (empty while it is loading)."""
     if not db.ready():
         return []
@@ -9092,9 +9090,7 @@ async def wiki_game_lookup(
                 + "?",
             )
         else:
-            await reply_ephemeral(
-                interaction, f"{kind.emoji} No {kind.label.lower()} found for `{needle}`. Try `/{spec.key} search`."
-            )
+            await reply_ephemeral(interaction, f"{kind.emoji} No {kind.label.lower()} found for `{needle}`. Try `/{spec.key} search`.")
         await log_interaction(interaction, action=command_key, reason=f"not found: {truncate_log_text(needle)}", success=False)
         return
     await reply_ephemeral(interaction, wg.format_entity(entity, spec))
@@ -9103,9 +9099,7 @@ async def wiki_game_lookup(
 
 def _wiki_lookup_callback(spec: wg.GameSpec, db: wg.WikiGameDatabase, kind: wg.KindSpec, command_key: str):
     async def _callback(interaction: discord.Interaction, query: str) -> None:
-        await wiki_game_lookup(
-            interaction, command_key=command_key, spec=spec, db=db, kind=kind, query=query
-        )
+        await wiki_game_lookup(interaction, command_key=command_key, spec=spec, db=db, kind=kind, query=query)
 
     return _callback
 
@@ -9124,9 +9118,7 @@ def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> a
 
     for kind in spec.kinds:
         command_key = f"{spec.key}_{kind.key}"
-        callback = app_commands.describe(query=f"{kind.label} name (typos are fine)")(
-            _wiki_lookup_callback(spec, db, kind, command_key)
-        )
+        callback = app_commands.describe(query=f"{kind.label} name (typos are fine)")(_wiki_lookup_callback(spec, db, kind, command_key))
         command = app_commands.Command(
             name=kind.key,
             description=f"Look up a {kind.label} in {spec.label}.",
@@ -9194,11 +9186,19 @@ def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> a
 
     _sync = app_commands.describe(mode=SYNC_MODE_DESCRIPTION)(app_commands.choices(mode=SYNC_MODE_CHOICES)(_sync))
 
-    group.add_command(app_commands.Command(name="search", description=f"Search every {spec.label} catalog.", callback=_search, parent=group))
-    group.add_command(app_commands.Command(name="random", description=f"Show a random {spec.label} record.", callback=_random, parent=group))
+    group.add_command(
+        app_commands.Command(name="search", description=f"Search every {spec.label} catalog.", callback=_search, parent=group)
+    )
+    group.add_command(
+        app_commands.Command(name="random", description=f"Show a random {spec.label} record.", callback=_random, parent=group)
+    )
     group.add_command(app_commands.Command(name="info", description=f"What {spec.label} lookups cover.", callback=_info, parent=group))
-    group.add_command(app_commands.Command(name="status", description=f"Show the {spec.label} index state.", callback=_status, parent=group))
-    group.add_command(app_commands.Command(name="sync", description=f"Refresh the {spec.label} index (staff).", callback=_sync, parent=group))
+    group.add_command(
+        app_commands.Command(name="status", description=f"Show the {spec.label} index state.", callback=_status, parent=group)
+    )
+    group.add_command(
+        app_commands.Command(name="sync", description=f"Refresh the {spec.label} index (staff).", callback=_sync, parent=group)
+    )
     return group
 
 

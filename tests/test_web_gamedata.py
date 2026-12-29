@@ -307,7 +307,5 @@ def test_gamedata_game_panel_renders(tmp_path, monkeypatch) -> None:
 
 def test_gamedata_game_panel_unknown_key_is_404(tmp_path, monkeypatch) -> None:
     payload = {"ok": True, "games": [], "policy": {}, "history": {}}
-    client, _ = _make_client(
-        tmp_path, monkeypatch, get_game_data=lambda: payload, refresh_game_data=lambda a, g, m: {"ok": True}
-    )
+    client, _ = _make_client(tmp_path, monkeypatch, get_game_data=lambda: payload, refresh_game_data=lambda a, g, m: {"ok": True})
     assert client.get("/admin/gamedata/minecraft").status_code == 404

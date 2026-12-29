@@ -91,8 +91,7 @@ R6S = GameSpec(
     api_url="https://rainbowsix.fandom.com/api.php",
     page_base="https://rainbowsix.fandom.com/wiki/",
     attribution=(
-        "Data: [Rainbow Six Wiki](https://rainbowsix.fandom.com), CC BY-SA "
-        "(unofficial; Tom Clancy's Rainbow Six Siege © Ubisoft)"
+        "Data: [Rainbow Six Wiki](https://rainbowsix.fandom.com), CC BY-SA (unofficial; Tom Clancy's Rainbow Six Siege © Ubisoft)"
     ),
     kinds=(
         KindSpec(
@@ -136,17 +135,12 @@ GTAV = GameSpec(
     emoji="🚗",
     api_url="https://gta.fandom.com/api.php",
     page_base="https://gta.fandom.com/wiki/",
-    attribution=(
-        "Data: [GTA Wiki](https://gta.fandom.com), CC BY-SA "
-        "(unofficial; Grand Theft Auto V © Rockstar Games)"
-    ),
+    attribution=("Data: [GTA Wiki](https://gta.fandom.com), CC BY-SA (unofficial; Grand Theft Auto V © Rockstar Games)"),
     kinds=(
         KindSpec(
             "vehicle", "Vehicle", "Vehicles", "🚗", categories=("Vehicles in GTA V",), templates=("infobox vehicle",), subcategories=True
         ),
-        KindSpec(
-            "weapon", "Weapon", "Weapons", "🔫", categories=("Weapons in GTA V",), templates=("infobox weapon",), subcategories=True
-        ),
+        KindSpec("weapon", "Weapon", "Weapons", "🔫", categories=("Weapons in GTA V",), templates=("infobox weapon",), subcategories=True),
         KindSpec(
             "character",
             "Character",
@@ -252,10 +246,7 @@ ARKSE = GameSpec(
     emoji="🦖",
     api_url="https://ark.fandom.com/api.php",
     page_base="https://ark.fandom.com/wiki/",
-    attribution=(
-        "Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA "
-        "(unofficial; ARK: Survival Evolved © Studio Wildcard)"
-    ),
+    attribution=("Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA (unofficial; ARK: Survival Evolved © Studio Wildcard)"),
     kinds=(
         KindSpec("creature", "Creature", "Creatures", "🦖", categories=("Creatures",), templates=("infobox creature",)),
         KindSpec("weapon", "Weapon", "Weapons", "⚔️", categories=("Weapons",), templates=("infobox weapon",)),
@@ -274,10 +265,7 @@ ARKSA = GameSpec(
     emoji="🦕",
     api_url="https://ark.fandom.com/api.php",
     page_base="https://ark.fandom.com/wiki/",
-    attribution=(
-        "Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA "
-        "(unofficial; ARK: Survival Ascended © Studio Wildcard)"
-    ),
+    attribution=("Data: [ARK Wiki](https://ark.fandom.com), CC BY-NC-SA (unofficial; ARK: Survival Ascended © Studio Wildcard)"),
     kinds=ARKSE.kinds,
     note="shares the ARK Wiki catalog with ARK: Survival Evolved (the wiki documents both games together)",
     max_pages=3600,
@@ -289,9 +277,7 @@ REPO = GameSpec(
     emoji="🤖",
     api_url="https://repogame.fandom.com/api.php",
     page_base="https://repogame.fandom.com/wiki/",
-    attribution=(
-        "Data: [R.E.P.O. Wiki](https://repogame.fandom.com), CC BY-SA (unofficial; R.E.P.O. © semiwork)"
-    ),
+    attribution=("Data: [R.E.P.O. Wiki](https://repogame.fandom.com), CC BY-SA (unofficial; R.E.P.O. © semiwork)"),
     kinds=(
         KindSpec("enemy", "Enemy", "Enemies", "👹", categories=("Enemies",), templates=("monster", "enemy", "character")),
         KindSpec("location", "Location", "Locations", "📍", categories=("Locations",), templates=("location",)),
@@ -308,8 +294,7 @@ CIV6 = GameSpec(
     api_url="https://civilization.fandom.com/api.php",
     page_base="https://civilization.fandom.com/wiki/",
     attribution=(
-        "Data: [Civilization Wiki](https://civilization.fandom.com), CC BY-SA "
-        "(unofficial; Sid Meier's Civilization VI © Firaxis Games/2K)"
+        "Data: [Civilization Wiki](https://civilization.fandom.com), CC BY-SA (unofficial; Sid Meier's Civilization VI © Firaxis Games/2K)"
     ),
     kinds=(
         KindSpec("leader", "Leader", "Leaders", "👑", categories=("Leaders (Civ6)",), templates=("leader (civ6)",)),
@@ -325,9 +310,7 @@ CIV6 = GameSpec(
         KindSpec("building", "Building", "Buildings", "🏗️", categories=("Buildings (Civ6)",), templates=("building (civ6)",)),
         KindSpec("wonder", "Wonder", "Wonders", "🗿", categories=("Wonders (Civ6)",), templates=("wonder (civ6)",)),
         KindSpec("district", "District", "Districts", "🏘️", categories=("Districts (Civ6)",), templates=("district (civ6)",)),
-        KindSpec(
-            "technology", "Technology", "Technologies", "🔬", categories=("Technologies (Civ6)",), templates=("technology (civ6)",)
-        ),
+        KindSpec("technology", "Technology", "Technologies", "🔬", categories=("Technologies (Civ6)",), templates=("technology (civ6)",)),
         KindSpec("civic", "Civic", "Civics", "📜", categories=("Civics (Civ6)",), templates=("civic (civ6)",)),
         KindSpec("government", "Government", "Governments", "🏛️", categories=("Governments (Civ6)",), templates=("government (civ6)",)),
         KindSpec("resource", "Resource", "Resources", "💎", categories=("Resources (Civ6)",), templates=("resource (civ6)",)),
@@ -838,9 +821,7 @@ class WikiGameDatabase:
         if not best:
             return None
         with self._lock:
-            row = conn.execute(
-                f"SELECT * FROM entities WHERE name_norm = ?{scope} {self._ORDER} LIMIT 1", [best[0], *params]
-            ).fetchone()
+            row = conn.execute(f"SELECT * FROM entities WHERE name_norm = ?{scope} {self._ORDER} LIMIT 1", [best[0], *params]).fetchone()
         if row is None:
             return None
         entity = self._hydrate(row)
@@ -1028,7 +1009,9 @@ def format_stats(info: dict, spec: GameSpec) -> str:
         blocks.append("-# The wiki ingest runs automatically after start-up — try again in a minute.")
         return cardfmt.compose(blocks, spec.attribution, MAX_RESPONSE_CHARS)
     counts = info.get("kinds") or {}
-    listing = cardfmt.chunked([f"{key} {int(value):,}" for key, value in sorted(counts.items(), key=lambda kv: -int(kv[1] or 0))], per_line=3)
+    listing = cardfmt.chunked(
+        [f"{key} {int(value):,}" for key, value in sorted(counts.items(), key=lambda kv: -int(kv[1] or 0))], per_line=3
+    )
     subtitle = f"{info.get('entities', 0):,} records from {info.get('pages_seen', 0):,} wiki pages"
     blocks.append(cardfmt.heading(spec.label, subtitle, emoji=spec.emoji))
     if listing:

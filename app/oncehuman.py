@@ -165,6 +165,7 @@ DROP_FIELDS = {
     "note",
 }
 
+
 class OnceHumanDatabase:
     """SQLite index over the Once Human wiki catalogs."""
 
@@ -699,15 +700,11 @@ def format_entity(entity: dict, limit: int = MAX_RESPONSE_CHARS) -> str:
     if entity.get("summary"):
         blocks.append(cardfmt.quote(cardfmt.clip(entity["summary"], 320)))
     try:
-        fields = (
-            json.loads(entity.get("fields") or "{}") if isinstance(entity.get("fields"), str) else (entity.get("fields") or {})
-        )
+        fields = json.loads(entity.get("fields") or "{}") if isinstance(entity.get("fields"), str) else (entity.get("fields") or {})
     except json.JSONDecodeError:
         fields = {}
     shown = {part.strip().lower() for part in subtitle.split(" · ") if part}
-    lines = [
-        line for line in field_lines(entity, kind, fields) if line.partition(": ")[2].strip().lower() not in shown
-    ]
+    lines = [line for line in field_lines(entity, kind, fields) if line.partition(": ")[2].strip().lower() not in shown]
     if lines:
         blocks.append(cardfmt.section("Details", "\n".join(lines)))
     if entity.get("tag_list"):

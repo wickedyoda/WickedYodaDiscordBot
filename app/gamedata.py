@@ -45,7 +45,6 @@ def _local_tz() -> Any:
 
         return ZoneInfo(name)
     except Exception:  # noqa: BLE001 - no tz database: fall back to UTC
-
         return UTC
 
 
