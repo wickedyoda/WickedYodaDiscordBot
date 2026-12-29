@@ -409,3 +409,405 @@ DEFAULT_TAG_RESPONSES = {
     "!rules": "Please review the server rules and pinned messages before posting.",
     "!support": "Need help? Open a support thread with details and device/version info.",
 }
+
+
+# Wiki-backed game catalogs: Rainbow 6 Siege, GTA V, Skyrim, ARK (both editions), R.E.P.O., Civ VI.
+# Generated from app.wikigame.GAME_SPECS so the permission page lists every lookup command.
+_WIKI_GAME_COMMAND_PERMISSIONS = {
+    "r6s_operator": {
+        "label": "/r6s operator",
+        "description": "Look up a Operator in Rainbow 6 Siege",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_weapon": {
+        "label": "/r6s weapon",
+        "description": "Look up a Weapon in Rainbow 6 Siege",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_gadget": {
+        "label": "/r6s gadget",
+        "description": "Look up a Gadget in Rainbow 6 Siege",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_map": {
+        "label": "/r6s map",
+        "description": "Look up a Map in Rainbow 6 Siege",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_search": {
+        "label": "/r6s search",
+        "description": "Search every Rainbow 6 Siege catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_random": {
+        "label": "/r6s random",
+        "description": "Show a random Rainbow 6 Siege record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_info": {
+        "label": "/r6s info",
+        "description": "Explain what Rainbow 6 Siege lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_status": {
+        "label": "/r6s status",
+        "description": "Show the Rainbow 6 Siege index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "r6s_sync": {
+        "label": "/r6s sync",
+        "description": "Refresh the Rainbow 6 Siege index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "gtav_vehicle": {
+        "label": "/gtav vehicle",
+        "description": "Look up a Vehicle in Grand Theft Auto V",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_weapon": {
+        "label": "/gtav weapon",
+        "description": "Look up a Weapon in Grand Theft Auto V",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_character": {
+        "label": "/gtav character",
+        "description": "Look up a Character in Grand Theft Auto V",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_location": {
+        "label": "/gtav location",
+        "description": "Look up a Location in Grand Theft Auto V",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_mission": {
+        "label": "/gtav mission",
+        "description": "Look up a Mission in Grand Theft Auto V",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_search": {
+        "label": "/gtav search",
+        "description": "Search every Grand Theft Auto V catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_random": {
+        "label": "/gtav random",
+        "description": "Show a random Grand Theft Auto V record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_info": {
+        "label": "/gtav info",
+        "description": "Explain what Grand Theft Auto V lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_status": {
+        "label": "/gtav status",
+        "description": "Show the Grand Theft Auto V index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "gtav_sync": {
+        "label": "/gtav sync",
+        "description": "Refresh the Grand Theft Auto V index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "skyrim_weapon": {
+        "label": "/skyrim weapon",
+        "description": "Look up a Weapon in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_armor": {
+        "label": "/skyrim armor",
+        "description": "Look up a Armor in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_item": {
+        "label": "/skyrim item",
+        "description": "Look up a Item in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_spell": {
+        "label": "/skyrim spell",
+        "description": "Look up a Spell in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_quest": {
+        "label": "/skyrim quest",
+        "description": "Look up a Quest in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_location": {
+        "label": "/skyrim location",
+        "description": "Look up a Location in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_character": {
+        "label": "/skyrim character",
+        "description": "Look up a Character in The Elder Scrolls V: Skyrim",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_search": {
+        "label": "/skyrim search",
+        "description": "Search every The Elder Scrolls V: Skyrim catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_random": {
+        "label": "/skyrim random",
+        "description": "Show a random The Elder Scrolls V: Skyrim record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_info": {
+        "label": "/skyrim info",
+        "description": "Explain what The Elder Scrolls V: Skyrim lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_status": {
+        "label": "/skyrim status",
+        "description": "Show the The Elder Scrolls V: Skyrim index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "skyrim_sync": {
+        "label": "/skyrim sync",
+        "description": "Refresh the The Elder Scrolls V: Skyrim index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "arkse_creature": {
+        "label": "/arkse creature",
+        "description": "Look up a Creature in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_weapon": {
+        "label": "/arkse weapon",
+        "description": "Look up a Weapon in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_armor": {
+        "label": "/arkse armor",
+        "description": "Look up a Armor in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_structure": {
+        "label": "/arkse structure",
+        "description": "Look up a Structure in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_consumable": {
+        "label": "/arkse consumable",
+        "description": "Look up a Consumable in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_resource": {
+        "label": "/arkse resource",
+        "description": "Look up a Resource in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_item": {
+        "label": "/arkse item",
+        "description": "Look up a Item in ARK: Survival Evolved",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_search": {
+        "label": "/arkse search",
+        "description": "Search every ARK: Survival Evolved catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_random": {
+        "label": "/arkse random",
+        "description": "Show a random ARK: Survival Evolved record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_info": {
+        "label": "/arkse info",
+        "description": "Explain what ARK: Survival Evolved lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_status": {
+        "label": "/arkse status",
+        "description": "Show the ARK: Survival Evolved index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arkse_sync": {
+        "label": "/arkse sync",
+        "description": "Refresh the ARK: Survival Evolved index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "arksa_creature": {
+        "label": "/arksa creature",
+        "description": "Look up a Creature in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_weapon": {
+        "label": "/arksa weapon",
+        "description": "Look up a Weapon in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_armor": {
+        "label": "/arksa armor",
+        "description": "Look up a Armor in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_structure": {
+        "label": "/arksa structure",
+        "description": "Look up a Structure in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_consumable": {
+        "label": "/arksa consumable",
+        "description": "Look up a Consumable in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_resource": {
+        "label": "/arksa resource",
+        "description": "Look up a Resource in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_item": {
+        "label": "/arksa item",
+        "description": "Look up a Item in ARK: Survival Ascended",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_search": {
+        "label": "/arksa search",
+        "description": "Search every ARK: Survival Ascended catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_random": {
+        "label": "/arksa random",
+        "description": "Show a random ARK: Survival Ascended record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_info": {
+        "label": "/arksa info",
+        "description": "Explain what ARK: Survival Ascended lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_status": {
+        "label": "/arksa status",
+        "description": "Show the ARK: Survival Ascended index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "arksa_sync": {
+        "label": "/arksa sync",
+        "description": "Refresh the ARK: Survival Ascended index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "repo_enemy": {
+        "label": "/repo enemy",
+        "description": "Look up a Enemy in R.E.P.O.",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_location": {
+        "label": "/repo location",
+        "description": "Look up a Location in R.E.P.O.",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_valuable": {
+        "label": "/repo valuable",
+        "description": "Look up a Valuable in R.E.P.O.",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_item": {
+        "label": "/repo item",
+        "description": "Look up a Item in R.E.P.O.",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_search": {
+        "label": "/repo search",
+        "description": "Search every R.E.P.O. catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_random": {
+        "label": "/repo random",
+        "description": "Show a random R.E.P.O. record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_info": {
+        "label": "/repo info",
+        "description": "Explain what R.E.P.O. lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_status": {
+        "label": "/repo status",
+        "description": "Show the R.E.P.O. index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "repo_sync": {
+        "label": "/repo sync",
+        "description": "Refresh the R.E.P.O. index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+    "civ6_leader": {
+        "label": "/civ6 leader",
+        "description": "Look up a Leader in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_civilization": {
+        "label": "/civ6 civilization",
+        "description": "Look up a Civilization in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_unit": {
+        "label": "/civ6 unit",
+        "description": "Look up a Unit in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_building": {
+        "label": "/civ6 building",
+        "description": "Look up a Building in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_wonder": {
+        "label": "/civ6 wonder",
+        "description": "Look up a Wonder in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_district": {
+        "label": "/civ6 district",
+        "description": "Look up a District in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_technology": {
+        "label": "/civ6 technology",
+        "description": "Look up a Technology in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_civic": {
+        "label": "/civ6 civic",
+        "description": "Look up a Civic in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_government": {
+        "label": "/civ6 government",
+        "description": "Look up a Government in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_resource": {
+        "label": "/civ6 resource",
+        "description": "Look up a Resource in Sid Meier's Civilization VI",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_search": {
+        "label": "/civ6 search",
+        "description": "Search every Sid Meier's Civilization VI catalog",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_random": {
+        "label": "/civ6 random",
+        "description": "Show a random Sid Meier's Civilization VI record",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_info": {
+        "label": "/civ6 info",
+        "description": "Explain what Sid Meier's Civilization VI lookups cover",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_status": {
+        "label": "/civ6 status",
+        "description": "Show the Sid Meier's Civilization VI index state",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_PUBLIC,
+    },
+    "civ6_sync": {
+        "label": "/civ6 sync",
+        "description": "Refresh the Sid Meier's Civilization VI index",
+        "default_policy": COMMAND_PERMISSION_DEFAULT_POLICY_MODERATOR,
+    },
+}
+COMMAND_PERMISSION_METADATA.update(_WIKI_GAME_COMMAND_PERMISSIONS)

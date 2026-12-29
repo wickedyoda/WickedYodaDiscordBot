@@ -21,7 +21,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urljoin, urlparse, urlunparse
 
-from flask import Flask, flash, redirect, render_template_string, request, send_file, session, url_for
+from flask import Flask, abort, flash, redirect, render_template_string, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from app.moderation_ext import get_store as get_moderation_store
@@ -5303,6 +5303,46 @@ def create_app(
             error=str(payload.get("error") or ""),
             result=result,
             history=payload.get("history") or {},
+        )
+
+    @app.route("/admin/gamedata/<game_key>", methods=["GET", "POST"])
+    @login_required
+    def gamedata_game_page(game_key: str):
+        result: dict | None = None
+        if request.method == "POST":
+            if not _current_user_can_manage_guild():
+                return _reject_read_only_write("gamedata_game_page")
+            actor = str(session.get("user", "")).strip().lower()
+            mode = str(request.form.get("mode", "auto")).strip()
+            result = _call_refresh_game_data(actor, game_key, mode)
+        payload = _call_get_game_data()
+        games = [item for item in (payload.get("games") or []) if isinstance(item, dict)]
+        game = next((item for item in games if item.get("key") == game_key), None)
+        if game is None:
+            abort(404)
+        counts = game.get("counts") or {}
+        game["count_list"] = [
+            {"label": key.replace("_", " ").title(), "value": f"{value:,}"}
+            for key, value in sorted(counts.items(), key=lambda kv: -kv[1])
+            if isinstance(value, int)
+        ]
+        age = game.get("age_seconds")
+        game["age_label"] = (
+            "never" if not age else (f"{age // 60} min" if age < 5400 else f"{age // 3600} h" if age < 172800 else f"{age // 86400} d")
+        )
+        extra = game.get("extra") or {}
+        kinds = extra.get("kinds") if isinstance(extra.get("kinds"), dict) else {}
+        kind_rows = [{"key": str(key), "count": int(value or 0)} for key, value in sorted(kinds.items(), key=lambda kv: -int(kv[1] or 0))]
+        return _render_page(
+            "gamedata_game",
+            f"{game.get('label')} data",
+            game=game,
+            kind_rows=kind_rows,
+            events=list(reversed((payload.get("history") or {}).get(game_key) or []))[:12],
+            data_policy=payload.get("policy") or {},
+            ok=bool(payload.get("ok")),
+            error=str(payload.get("error") or ""),
+            result=result,
         )
 
     @app.route("/admin/moderation", methods=["GET", "POST"])

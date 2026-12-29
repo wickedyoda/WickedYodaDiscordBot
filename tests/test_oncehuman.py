@@ -369,3 +369,10 @@ def test_autocomplete_uses_the_index(db: OnceHumanDatabase, monkeypatch) -> None
     assert [choice.name for choice in bot_module.oncehuman_choices("weapon", "aug")] == ["AUG - Electron Cloud"]
     assert [choice.name for choice in bot_module.oncehuman_choices("npc", "")] == ["Claire"]
     assert bot_module.oncehuman_choices("deviation", "qqqq") == []
+
+
+def test_attribution_pins_the_netease_game_identity() -> None:
+    """Once Human is ambiguous; our data is the NetEase title (Starry Studio, 2024)."""
+    assert "Starry Studio" in ATTRIBUTION
+    assert "NetEase" in ATTRIBUTION
+    assert "Starline" not in ATTRIBUTION

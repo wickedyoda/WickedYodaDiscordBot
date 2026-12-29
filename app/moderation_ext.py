@@ -100,14 +100,15 @@ DURATION_UNIT_SECONDS = {
     "week": 604800,
     "weeks": 604800,
 }
-_DURATION_TOKEN = re.compile(r"(\d+)\s*([a-z]+)", re.IGNORECASE)
 
 
 def parse_duration(text: str | None) -> int | None:
     """Parse '30m', '12h', '7d', '2w', '1d 12h' into seconds. None if unreadable.
 
     The whole string must be duration tokens: '7d please' is rejected rather
-    than silently read as seven days.
+    than silently read as seven days. Scanned character by character rather
+    than with a backtracking ``(\\d+)\\s*([a-z]+)`` pattern, so a long run of
+    digits fails in linear time instead of quadratic.
     """
     if not text:
         return None
@@ -115,17 +116,28 @@ def parse_duration(text: str | None) -> int | None:
     if not raw:
         return None
     total = 0
-    consumed = 0
-    for match in _DURATION_TOKEN.finditer(raw):
-        if raw[consumed : match.start()].strip(" ,."):
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char in " ,.":
+            index += 1
+            continue
+        if not "0" <= char <= "9":
             return None
-        unit = DURATION_UNIT_SECONDS.get(match.group(2))
+        digits_start = index
+        while index < length and "0" <= raw[index] <= "9":
+            index += 1
+        digits = raw[digits_start:index]
+        while index < length and raw[index].isspace():
+            index += 1
+        unit_start = index
+        while index < length and raw[index].isalpha():
+            index += 1
+        unit = DURATION_UNIT_SECONDS.get(raw[unit_start:index])
         if unit is None:
             return None
-        total += int(match.group(1)) * unit
-        consumed = match.end()
-    if raw[consumed:].strip(" ,."):
-        return None
+        total += int(digits) * unit
     return total if total > 0 else None
 
 

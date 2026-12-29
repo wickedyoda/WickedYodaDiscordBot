@@ -27,13 +27,16 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
 from typing import Any
+
+from app import cardfmt
+from app.wikitext import MediaWikiClient, _clip, extract_summary, normalize_name, parse_infobox
+from app.wikitext import strip_markup as strip_markup  # re-exported for callers and tests
 
 WIKI_API = "https://once-human.fandom.com/api.php"
 WIKI_PAGE = "https://once-human.fandom.com/wiki/"
 USER_AGENT = "WickedYodaBot/1.0 (+https://github.com/wickedyoda/WickedYodaDiscordBot)"
-ATTRIBUTION = "Data: [Once Human Wiki](https://once-human.fandom.com), CC BY-SA (unofficial; Once Human © Starline Studio/NetEase)"
+ATTRIBUTION = "Data: [Once Human Wiki](<https://once-human.fandom.com>), CC BY-SA (unofficial; Once Human © Starry Studio/NetEase Games)"
 HTTP_TIMEOUT_SECONDS = 40
 REQUEST_DELAY_SECONDS = 0.2
 BATCH_TITLES = 50
@@ -162,206 +165,6 @@ DROP_FIELDS = {
     "note",
 }
 
-_INFobox = re.compile(r"\{\{\s*infobox\s+([a-z0-9_ -]+?)\s*(\|.*?)\n\}\}", re.I | re.S)
-_TEMPLATE = re.compile(r"\{\{[^{}]*\}\}")
-_TABLE_ROW = re.compile(r"^\s*(\{\||\!\||\|-)", re.M)
-_MARKUP = [
-    (re.compile(r"<!--.*?-->", re.S), ""),
-    (re.compile(r"<ref[^>]*>.*?</ref>", re.S), ""),
-    (re.compile(r"<ref[^>]*/>"), ""),
-    (re.compile(r"<br\s*/?>", re.I), " "),
-    (re.compile(r"</?[a-z][^>]*>", re.I), ""),
-    (re.compile(r"\[\[(?:[^|\]]*\|)?([^\]]+)\]\]"), lambda m: m.group(1)),
-    (re.compile(r"\[https?://\S+\s+([^\]]+)\]"), lambda m: m.group(1)),
-    (re.compile(r"'''?"), ""),
-    (re.compile(r"__\w+__"), ""),
-    (re.compile(r"^\s*:?\s*#", re.M), ""),
-    (re.compile(r"'''''"), ""),
-]
-
-
-_LOW_QUALITY = re.compile(
-    r"^(note |this page is a disambig|the is a |the is an |as of |for further information|see also)"
-    r"|\?\?\?|\bTBA\b",
-    re.I,
-)
-
-
-def normalize_name(text: str | None) -> str:
-    """Lower-case, drop punctuation noise, collapse whitespace."""
-    if not text:
-        return ""
-    value = str(text).casefold()
-    value = value.replace("&", " and ")
-    value = re.sub(r"['’]", "", value)
-    value = re.sub(r"[^0-9a-z ]+", " ", value)
-    return re.sub(r"\s+", " ", value).strip()
-
-
-def _clip(text: str | None, limit: int = 240) -> str:
-    clean = re.sub(r"\s+", " ", str(text or "")).strip()
-    return clean if len(clean) <= limit else clean[: max(0, limit - 1)].rstrip() + "…"
-
-
-def strip_markup(text: str) -> str:
-    """Reduce wikitext to readable prose (templates and tables removed)."""
-    out = str(text or "")
-    while _TEMPLATE.search(out):
-        shorter = _TEMPLATE.sub(" ", out)
-        if shorter == out:
-            break
-        out = shorter
-    out = re.sub(r"\{\{.*?\}\}", " ", out, flags=re.S)
-    for pattern, repl in _MARKUP:
-        out = pattern.sub(repl, out)
-    out = _TABLE_ROW.sub(" ", out)
-    out = re.sub(r"^\s*[|=]\s*", " ", out, flags=re.M)
-    return re.sub(r"[ \t]+", " ", out).strip()
-
-
-def parse_infobox(wikitext: str) -> tuple[str, dict[str, str]]:
-    """Return ``(template_name, fields)`` for the first infobox in the page."""
-    match = _INFobox.search(str(wikitext or ""))
-    if not match:
-        return "", {}
-    name = re.sub(r"\s+", " ", match.group(1)).strip().lower()
-    body = match.group(2)
-    fields: dict[str, str] = {}
-    # Parameters are line-oriented: "| key = value". Values may span lines until the next top-level "|".
-    for chunk in re.split(r"\n\s*\|", body):
-        key, sep, value = chunk.partition("=")
-        if not sep:
-            continue
-        key = key.strip().lstrip("|").strip().lower()
-        clean = strip_markup(value)
-        clean = re.sub(r"\{\{PAGENAME.*?\}\}", "", clean).strip()
-        if key and key not in fields:
-            fields[key] = clean
-    return name, fields
-
-
-def extract_summary(wikitext: str, limit: int = 420) -> str:
-    """First real prose paragraph of the article, stripped of markup."""
-    text = str(wikitext or "")
-    # Drop the infobox and leading hatnotes/templates entirely.
-    text = _INFobox.sub("\n", text, count=1)
-    for raw_block in re.split(r"\n\s*==+[^=\n]+==+\s*\n", text):
-        for line in raw_block.split("\n"):
-            stripped = line.strip()
-            if not stripped or stripped.startswith(("{{", "[[File", "|", "!", "{|", "*", "#", ";", "==")):
-                continue
-            prose = strip_markup(stripped)
-            if len(prose) < 40 or _LOW_QUALITY.search(prose):
-                continue
-            return _clip(prose, limit)
-    return ""
-
-
-class MediaWikiClient:
-    """Tiny MediaWiki API client with retry and polite pacing."""
-
-    def __init__(self, api_url: str = WIKI_API, *, fetcher: Callable[[dict], dict] | None = None) -> None:
-        self.api_url = api_url
-        self._fetcher = fetcher or self._request
-        self._last_call = 0.0
-
-    def _request(self, params: dict) -> dict:
-        query = dict(params, format="json")
-        url = self.api_url + "?" + urllib.parse.urlencode(query)
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        last_error: Exception | None = None
-        for attempt in range(3):
-            wait = REQUEST_DELAY_SECONDS - (time.time() - self._last_call)
-            if wait > 0:
-                time.sleep(wait)
-            try:
-                with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:  # nosec B310
-                    payload = json.loads(response.read().decode("utf-8"))
-                self._last_call = time.time()
-                if isinstance(payload, dict):
-                    return payload
-                last_error = ValueError("API returned a non-object payload")
-            except (urllib.error.URLError, OSError, ValueError, json.JSONDecodeError) as exc:
-                last_error = exc
-                self._last_call = time.time()
-                time.sleep(1.5 * (attempt + 1))
-        raise RuntimeError(f"Once Human wiki request failed: {last_error}")
-
-    def paginate(self, params: dict, list_key: str, field: str = "title", cap: int = 6000) -> list[str]:
-        values: list[str] = []
-        page = dict(params)
-        while True:
-            data = self._fetcher(page)
-            for row in data.get("query", {}).get(list_key, []):
-                title = row.get(field)
-                if title:
-                    values.append(str(title))
-                if len(values) >= cap:
-                    return values
-            cont = data.get("continue")
-            if not cont:
-                return values
-            page = {**page, **cont}
-
-    def upstream_marker(self) -> str:
-        """Newest content revision on the wiki — cheap probe, no page bodies."""
-        try:
-            data = self._fetcher(
-                {
-                    "action": "query",
-                    "list": "recentchanges",
-                    "rcnamespace": "0",
-                    "rctype": "revision",
-                    "rclimit": "1",
-                    "rcprop": "timestamp",
-                }
-            )
-        except Exception:  # noqa: BLE001 - a failed probe just means "unknown"
-            return ""
-        rows = data.get("query", {}).get("recentchanges", [])
-        return str(rows[0].get("timestamp") or "") if rows else ""
-
-    def pages(self, titles: list[str]) -> dict[str, dict]:
-        """Fetch revision content for a batch of titles; returns ``{title: record}``."""
-        out: dict[str, dict] = {}
-        if not titles:
-            return out
-        data = self._fetcher(
-            {
-                "action": "query",
-                "titles": "|".join(titles),
-                "prop": "revisions",
-                "rvprop": "content|timestamp",
-                "rvslots": "main",
-                "redirects": "1",
-            }
-        )
-        query = data.get("query", {})
-        # MediaWiki keys the page map by page id, so index the records by title instead.
-        by_norm = {normalize_name(str(page.get("title") or "")): page for page in query.get("pages", {}).values()}
-        for step in query.get("normalized", []) + query.get("redirects", []):
-            origin = normalize_name(str(step.get("from", "")))
-            target = by_norm.get(normalize_name(str(step.get("to", ""))))
-            if origin and target is not None:
-                by_norm[origin] = target
-        for title in titles:
-            page = by_norm.get(normalize_name(title))
-            if not page or "missing" in page:
-                continue
-            revisions = page.get("revisions") or []
-            if not revisions:
-                continue
-            revision = revisions[0]
-            content = (revision.get("slots") or {}).get("main", {}).get("*", "")
-            if not content:
-                continue
-            out[str(page.get("title") or title)] = {
-                "wikitext": content,
-                "revision": str(revision.get("timestamp") or ""),
-                "pageid": page.get("pageid"),
-            }
-        return out
-
 
 class OnceHumanDatabase:
     """SQLite index over the Once Human wiki catalogs."""
@@ -376,7 +179,7 @@ class OnceHumanDatabase:
     ) -> None:
         self.db_path = str(db_path)
         self.cache_dir = str(cache_dir) if cache_dir else os.path.join(os.path.dirname(self.db_path), "oncehuman_raw")
-        self.client = client or MediaWikiClient()
+        self.client = client or MediaWikiClient(WIKI_API)
         self.tag_categories = tag_categories
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
@@ -812,6 +615,8 @@ def _clean_value(key: str, value: str) -> str:
         if text.lower() in {"1", "yes", "true"}:
             return "yes"
         return text
+    if key in {"pve_only", "pvp_only"} and text in {"1", "yes", "true"}:
+        return "yes"
     if key in {"weapon_features", "armor_features", "status_effects", "attribute_effects", "variants"}:
         text = re.sub(r"\s*\*\s*", " · ", text).strip(" ·")
     return _clip(text, 300)
@@ -865,59 +670,78 @@ def field_lines(entity: dict, kind: str, fields: dict[str, str], limit: int = 14
     return shown[:limit]
 
 
+KIND_EMOJI = {
+    "deviation": "🧬",
+    "weapon": "🔫",
+    "armor": "🛡️",
+    "item": "📦",
+    "npc": "🧑",
+    "location": "📍",
+    "task": "📋",
+    "buildable": "🏗️",
+    "build": "🗄️",
+    "memetic": "🧠",
+}
+
+
 def format_entity(entity: dict, limit: int = MAX_RESPONSE_CHARS) -> str:
     kind = str(entity.get("kind") or "item")
     label = KIND_LABELS.get(kind, kind.title())
-    title = f"**{entity.get('name')}** — {label}"
-    lines: list[str] = []
+    emoji = KIND_EMOJI.get(kind, "📦")
+    blocks: list[str] = []
     if entity.get("matched") == "fuzzy":
-        lines.append("🔎 No exact match for that name — showing the closest entry.")
-    subtitle = " · ".join(filter(None, [str(entity.get("type") or ""), str(entity.get("rarity") or ""), str(entity.get("style") or "")]))
-    lines.append(f"{title} · {subtitle}" if subtitle else title)
+        blocks.append("-# 🔎 No exact match for that name — showing the closest entry.")
+    subtitle = " · ".join(
+        filter(None, [label, str(entity.get("type") or ""), str(entity.get("rarity") or ""), str(entity.get("style") or "")])
+    )
+    blocks.append(cardfmt.heading(str(entity.get("name")), subtitle, emoji=emoji))
     if entity.get("alias"):
-        lines.append(f"Also listed as: {entity['alias']}")
+        blocks.append(f"-# Also listed as: {entity['alias']}")
     if entity.get("summary"):
-        lines.append(_clip(entity["summary"], 320))
+        blocks.append(cardfmt.quote(cardfmt.clip(entity["summary"], 320)))
     try:
         fields = json.loads(entity.get("fields") or "{}") if isinstance(entity.get("fields"), str) else (entity.get("fields") or {})
     except json.JSONDecodeError:
         fields = {}
-    lines.extend(field_lines(entity, kind, fields))
+    shown = {part.strip().lower() for part in subtitle.split(" · ") if part}
+    lines = [line for line in field_lines(entity, kind, fields) if line.partition(": ")[2].strip().lower() not in shown]
+    if lines:
+        blocks.append(cardfmt.section("Details", "\n".join(lines)))
     if entity.get("tag_list"):
-        lines.append("🏷️ " + ", ".join(entity["tag_list"][:8]))
-    source = f"🔗 {entity.get('url', '')}"
-    lines.append(source)
-    lines.append(ATTRIBUTION)
-    return "\n".join(lines)[:limit]
+        blocks.append("🏷️ " + " · ".join(entity["tag_list"][:8]))
+    blocks.append(f"🔗 {entity.get('url', '')}")
+    return cardfmt.compose(blocks, ATTRIBUTION, limit)
 
 
 def format_search(results: dict[str, list[tuple[str, str]]], query: str) -> str | None:
     if not results:
         return None
-    lines = [f'🔎 **Once Human results for "{query}"**']
+    blocks: list[str] = [cardfmt.heading(f'Results for "{query}"', "Once Human catalog", emoji="🔎")]
     for label, matches in results.items():
-        listing = ", ".join(f"**{name}**" + (f" _({blurb})_" if blurb else "") for name, blurb in matches)
-        lines.append(f"{label}: {listing}")
-    lines.append("Full record: `/oncehuman deviation|weapon|armor|item|npc|location`.")
-    lines.append(ATTRIBUTION)
-    return "\n".join(lines)[:MAX_RESPONSE_CHARS]
+        rows = cardfmt.bullets(
+            [f"**{name}**" + (f" — {blurb}" if blurb else "") for name, blurb in matches],
+            limit=6,
+        )
+        blocks.append(cardfmt.section(label, rows))
+    blocks.append("-# Full record: `/oncehuman deviation | weapon | armor | item | npc | location`.")
+    return cardfmt.compose(blocks, ATTRIBUTION, MAX_RESPONSE_CHARS)
 
 
 def format_stats(info: dict) -> str:
     if not info.get("ready"):
         return "🧟 The Once Human database is not loaded yet — it ingests the wiki in the background after start-up."
     kinds = info.get("kinds") or {}
-    listing = " · ".join(f"{KIND_LABELS.get(kind, kind.title())} {count:,}" for kind, count in sorted(kinds.items(), key=lambda kv: -kv[1]))
+    listing = cardfmt.chunked(
+        [f"{KIND_LABELS.get(kind, kind.title())} {count:,}" for kind, count in sorted(kinds.items(), key=lambda kv: -kv[1])],
+        per_line=3,
+    )
     synced = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(info.get("collected_at") or 0))
-    return "\n".join(
-        [
-            "🧟 **Once Human database**",
-            f"{info['entities']:,} indexed records across {info.get('pages_seen', 0):,} wiki pages",
-            listing,
-            f"Wiki revision marker {info.get('latest_revision') or 'unknown'} · ingested {synced}",
-            ATTRIBUTION,
-        ]
-    )[:MAX_RESPONSE_CHARS]
+    blocks = [
+        cardfmt.heading("Once Human database", f"{info['entities']:,} records from {info.get('pages_seen', 0):,} wiki pages", emoji="🧟"),
+        listing,
+        f"Wiki revision marker {info.get('latest_revision') or 'unknown'} · ingested {synced}",
+    ]
+    return cardfmt.compose(blocks, ATTRIBUTION, MAX_RESPONSE_CHARS)
 
 
 INFO_TOPICS: dict[str, str] = {
@@ -931,86 +755,123 @@ INFO_TOPICS: dict[str, str] = {
 }
 
 
+def _info_card(title: str, emoji: str, blocks: list[str]) -> str:
+    return cardfmt.compose([cardfmt.heading(title, emoji=emoji), *blocks], ATTRIBUTION, MAX_RESPONSE_CHARS)
+
+
 def format_info(topic: str, db: OnceHumanDatabase | None = None) -> str:
     counts = (db.kind_counts() if db else {}) or {}
     if topic == "deviations":
-        return "\n".join(
+        return _info_card(
+            "Deviations",
+            "🧬",
             [
-                "🧬 **Deviations**",
-                "Deviations are Stardust-touched creatures and objects. You capture them and assign them to a Containment Unit in your territory.",
-                "They work as artisans, gatherers, generators and producers, and combat Deviations can fight alongside you.",
-                "Each has a utility, an environment need list (electricity, crops, toys, red light, ...) and often a produced item or unlock.",
+                cardfmt.bullets(
+                    [
+                        "Deviations are Stardust-touched creatures and objects. You capture them and assign them to a Containment Unit in your territory.",
+                        "They work as artisans, gatherers, generators and producers, and combat Deviations can fight alongside you.",
+                        "Each has a utility, an environment need list (electricity, crops, toys, red light, …) and often a produced item or unlock.",
+                    ]
+                ),
                 f"The index holds {counts.get('deviation', 0)} Deviations — look one up with `/oncehuman deviation`.",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "blueprints":
-        return "\n".join(
+        return _info_card(
+            "Blueprints and stars",
+            "📐",
             [
-                "📐 **Blueprints and stars**",
-                "Weapons and armor are crafted from blueprints, and each blueprint has a style: Huntsman, Wanderer, Operator, Juggernaut, Beyonder or Stranger.",
-                "Blueprint Fragments of the same style unlock and upgrade a blueprint; matching fragments give double enhancement XP.",
-                "Star level raises the crafted item's potential, and higher stars need Starchrom.",
-                "Weapon tiers I–V decide crafting materials and level requirements.",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
+                cardfmt.bullets(
+                    [
+                        "Weapons and armor are crafted from blueprints, and each blueprint has a style: Huntsman, Wanderer, Operator, Juggernaut, Beyonder or Stranger.",
+                        "Blueprint Fragments of the same style unlock and upgrade a blueprint; matching fragments give double enhancement XP.",
+                        "Star level raises the crafted item's potential, and higher stars need Starchrom.",
+                        "Weapon tiers I–V decide crafting materials and level requirements.",
+                    ]
+                )
+            ],
+        )
     if topic == "gear":
-        return "\n".join(
+        return _info_card(
+            "Gear",
+            "🔫",
             [
-                "🔫 **Gear**",
-                f"Weapons in the index: {counts.get('weapon', 0)}. Armor pieces: {counts.get('armor', 0)}. Mods: {sum(1 for _ in counts) and counts.get('item', 0)} item records include mods, ammo and tools.",
-                "Weapon infoboxes carry damage, fire rate, magazine size, weakspot damage, crit rate and crit damage, plus keyword features.",
-                "Armor carries HP range, pollution resistance and psi intensity across tiers.",
+                cardfmt.chunked(
+                    [
+                        f"Weapons {counts.get('weapon', 0)}",
+                        f"Armor {counts.get('armor', 0)}",
+                        f"Items (mods, ammo, tools) {counts.get('item', 0)}",
+                    ]
+                ),
+                cardfmt.bullets(
+                    [
+                        "Weapon infoboxes carry damage, fire rate, magazine size, weakspot damage, crit rate and crit damage, plus keyword features.",
+                        "Armor carries HP range, pollution resistance and psi intensity across tiers.",
+                    ]
+                ),
                 "Look anything up with `/oncehuman weapon` or `/oncehuman armor`.",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "pollution":
-        return "\n".join(
+        return _info_card(
+            "Pollution",
+            "☣️",
             [
-                "☣️ **Pollution**",
-                "Exposure to Stardust-tainted environments builds up Pollution, which costs HP and blocks some benefits until cured.",
-                "Armor pollution resistance reduces the rate of buildup, and cooked food, clean water and shelter reduce risk.",
+                cardfmt.bullets(
+                    [
+                        "Exposure to Stardust-tainted environments builds up Pollution, which costs HP and blocks some benefits until cured.",
+                        "Armor pollution resistance reduces the rate of buildup, and cooked food, clean water and shelter reduce risk.",
+                    ]
+                ),
                 "Check a piece of armor with `/oncehuman armor` — the pollution resist field lists values by tier.",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
+            ],
+        )
     if topic == "scenarios":
-        return "\n".join(
+        return _info_card(
+            "Servers and scenarios",
+            "🌍",
             [
-                "🌍 **Servers and scenarios**",
-                "Once Human runs on rotating scenarios — seasonal worlds that start fresh, plus modes such as Prime War, RaidZone, Eternaland and the winter scenario.",
-                "Items marked seasonal-transfer-only move between scenarios through the Spacetime Backpack; the rest stay in their world.",
-                "Most wiki records note the scenario or source a drop belongs to.",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
+                cardfmt.bullets(
+                    [
+                        "Once Human runs on rotating scenarios — seasonal worlds that start fresh, plus modes such as Prime War, RaidZone, Eternaland and the winter scenario.",
+                        "Items marked seasonal-transfer-only move between scenarios through the Spacetime Backpack; the rest stay in their world.",
+                        "Most wiki records note the scenario or source a drop belongs to.",
+                    ]
+                )
+            ],
+        )
     if topic == "commands":
-        return "\n".join(
+        return _info_card(
+            "Once Human commands",
+            "🎮",
             [
-                "🎮 **Once Human commands**",
-                "`/oncehuman deviation` — captureable Deviations: utility, produced item, environment needs, variants",
-                "`/oncehuman weapon` — weapon stats: damage, fire rate, magazine, crit, features",
-                "`/oncehuman armor` — armor stats by tier, pollution resistance, set features",
-                "`/oncehuman item` — any item: type, rarity, stack, prices, where it comes from",
-                "`/oncehuman npc` — characters and merchants with locations",
-                "`/oncehuman location` — settlements, strongholds and points of interest with coordinates",
-                "`/oncehuman search` — fuzzy search across every catalog",
-                "`/oncehuman random` — a random record",
-                "`/oncehuman info` — how the systems work",
-                "`/oncehuman status` — what version of the wiki data is loaded",
-                "`/oncehuman sync` — refresh the index from the wiki",
-                ATTRIBUTION,
-            ]
-        )[:MAX_RESPONSE_CHARS]
-    return "\n".join(
+                cardfmt.bullets(
+                    [
+                        "`/oncehuman deviation` — captureable Deviations: utility, produced item, environment needs, variants",
+                        "`/oncehuman weapon` — weapon stats: damage, fire rate, magazine, crit, features",
+                        "`/oncehuman armor` — armor stats by tier, pollution resistance, set features",
+                        "`/oncehuman item` — any item: type, rarity, stack, prices, where it comes from",
+                        "`/oncehuman npc` — characters and merchants with locations",
+                        "`/oncehuman location` — settlements, strongholds and points of interest with coordinates",
+                        "`/oncehuman search` — fuzzy search across every catalog",
+                        "`/oncehuman random` — a random record",
+                        "`/oncehuman info` — how the systems work",
+                        "`/oncehuman status` — what version of the wiki data is loaded",
+                        "`/oncehuman sync` — refresh the index from the wiki",
+                    ],
+                    limit=12,
+                )
+            ],
+        )
+    return _info_card(
+        "About this database",
+        "🗂️",
         [
-            "🗂️ **About this database**",
             "Source: the community Once Human wiki on Fandom, read through its MediaWiki API and the structured infobox templates on each page.",
-            f"Indexed records: {sum(counts.values()):,} (Deviations {counts.get('deviation', 0)}, weapons {counts.get('weapon', 0)}, armor {counts.get('armor', 0)}, NPCs {counts.get('npc', 0)}, items {counts.get('item', 0)}).",
-            "Wiki text is licensed CC BY-SA; the bot caches parsed records locally, does not redistribute them with the code, keeps extracts short and always links the source page.",
-            "Once Human and its names are © Starline Studio / NetEase Games. This is an unofficial fan integration.",
-            ATTRIBUTION,
-        ]
-    )[:MAX_RESPONSE_CHARS]
+            f"Indexed records: {sum(counts.values()):,} (Deviations {counts.get('deviation', 0)}, weapons {counts.get('weapon', 0)}, "
+            f"armor {counts.get('armor', 0)}, NPCs {counts.get('npc', 0)}, items {counts.get('item', 0)}).",
+            "Wiki text is licensed CC BY-SA; the bot caches parsed records locally, does not redistribute them with the code, "
+            "keeps extracts short and always links the source page.",
+            "Once Human and its names are © Starry Studio / NetEase Games. This is an unofficial fan integration.",
+        ],
+    )

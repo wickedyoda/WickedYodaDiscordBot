@@ -666,7 +666,7 @@ offline.
 
 Wiki text is CC BY-SA: extracts stay short, every reply links the source page and
 carries the attribution line, and the dumps are cached at runtime rather than
-shipped inside the repository. Once Human is © Starline Studio / NetEase Games.
+shipped inside the repository. Once Human is © Starry Studio / NetEase Games.
 
 ### `/oncehuman deviation`
 
@@ -729,32 +729,43 @@ Moderator-only refresh of the Once Human index, with the shared
 
 ## Game data refresh
 
-The Palworld and Once Human indexes share one refresh controller
-(`app/gamedata.py`), so the same three modes are available everywhere a game
-dataset can be refreshed:
+Nine datasets share one refresh controller (`app/gamedata.py`): Palworld, Once
+Human and the seven wiki-backed catalogs below. The same three modes work
+everywhere a dataset can be refreshed:
 
-- **auto** – probe the upstream source and rebuild only when it changed or the
-  index is older than the policy
-- **check** – compare the upstream marker with the indexed one and report, never
-  rebuild
+- **auto** – probe the upstream source and rebuild only when it changed, the
+  index is older than the policy, or the monthly rebuild is due
+- **check** – compare the upstream marker with the indexed one and report, never rebuild
 - **full** – re-download everything and rebuild right now
 
 Probes are deliberately cheap: Palworld compares the `ETag` / `Last-Modified`
-header of the dataset endpoint, Once Human reads the newest wiki revision
+header of the dataset endpoint; every wiki-backed game (Once Human, Rainbow 6
+Siege, GTA V, Skyrim, ARK, R.E.P.O., Civ VI) reads the newest wiki revision
 timestamp via `recentchanges`. A game update therefore triggers a rebuild on the
 next scheduled check without downloading anything first.
 
+**Monthly rebuild:** on the 1st of every month (local calendar, default
+America/Chicago) each dataset is rebuilt in full even if the probe says
+unchanged, so a quietly-changed wiki still refreshes. If the bot is offline on
+the 1st, the rebuild runs on the first check after it starts; the period is
+recorded per game so it happens once a month, not once per restart.
+
 Commands:
 
-- `/palworld sync mode:<auto|check|full>` and `/oncehuman sync mode:<auto|check|full>` (moderator)
-- `/gamedata status` – one panel for both datasets: records, game version or wiki
-  revision, index age, stale flag and the last refresh outcome
-- `/gamedata refresh game:<palworld|oncehuman> mode:<auto|check|full>` (moderator)
+- `/palworld sync`, `/oncehuman sync`, `/<game> sync` – moderator, `mode:<auto|check|full>`
+- `/gamedata status` – one panel for all nine datasets: record counts, index age,
+  stale flag, monthly state and the last refresh outcome
+- `/gamedata refresh game:<game> mode:<auto|check|full>` (moderator), where
+  `<game>` is `palworld`, `oncehuman`, `r6s`, `gtav`, `skyrim`, `arkse`, `arksa`,
+  `repo` or `civ6`
 
-Web admin: **Game Data** (`/admin/gamedata`) shows the same panels with
-`Check upstream`, `Auto refresh` and `Full rebuild` buttons; rebuilds run in the
-background so the page never hangs, and each action is written to the admin action
-history.
+Web admin: **Game Data** (`/admin/gamedata`) lists every dataset with
+`Check upstream`, `Auto refresh` and `Full rebuild` buttons; **Open control
+panel** leads to a per-game page (`/admin/gamedata/<game>`) with the record
+counts per kind, the upstream marker, the monthly state, recent refresh events and
+the same three rebuild buttons for that game alone. Rebuilds run in the
+background so the page never hangs, and each action is written to the admin
+action history.
 
 Environment:
 
@@ -763,6 +774,113 @@ Environment:
 - `GAME_DATA_CHECK_MINUTES` – how often the loop probes upstream (default 60)
 - `GAME_DATA_MAX_AGE_DAYS` – rebuild regardless of probe results once the index is
   older than this (default 7)
+- `GAME_DATA_MONTHLY_REBUILD` – `false` disables the automatic full rebuild on the
+  1st of the month (default on)
+- `GAME_DATA_TIMEZONE` – IANA timezone used for the monthly calendar (default
+  `America/Chicago`)
+
+## Wiki game catalogs
+
+Each game has its own command group; every lookup autocompletes, tolerates
+typos and falls back to the closest entry with a "no exact match" note. Every
+response links the source page and carries the wiki attribution line. Data is
+fetched at runtime from the community wiki (`api.php` only) and cached outside
+the image — nothing is redistributed in the repository.
+
+### `/r6s` — Rainbow 6 Siege
+
+| Kind | Command |
+| --- | --- |
+| Operator | `/r6s operator query:<name>` |
+| Weapon | `/r6s weapon query:<name>` |
+| Gadget | `/r6s gadget query:<name>` |
+| Map | `/r6s map query:<name>` |
+
+Plus `/r6s search query:<text>`, `/r6s random`, `/r6s info`, `/r6s status` and `/r6s sync` (moderator).
+
+### `/gtav` — Grand Theft Auto V
+
+| Kind | Command |
+| --- | --- |
+| Vehicle | `/gtav vehicle query:<name>` |
+| Weapon | `/gtav weapon query:<name>` |
+| Character | `/gtav character query:<name>` |
+| Location | `/gtav location query:<name>` |
+| Mission | `/gtav mission query:<name>` |
+
+Plus `/gtav search query:<text>`, `/gtav random`, `/gtav info`, `/gtav status` and `/gtav sync` (moderator).
+
+### `/skyrim` — The Elder Scrolls V: Skyrim
+
+| Kind | Command |
+| --- | --- |
+| Weapon | `/skyrim weapon query:<name>` |
+| Armor | `/skyrim armor query:<name>` |
+| Item | `/skyrim item query:<name>` |
+| Spell | `/skyrim spell query:<name>` |
+| Quest | `/skyrim quest query:<name>` |
+| Location | `/skyrim location query:<name>` |
+| Character | `/skyrim character query:<name>` |
+
+Plus `/skyrim search query:<text>`, `/skyrim random`, `/skyrim info`, `/skyrim status` and `/skyrim sync` (moderator).
+
+### `/arkse` — ARK: Survival Evolved
+
+| Kind | Command |
+| --- | --- |
+| Creature | `/arkse creature query:<name>` |
+| Weapon | `/arkse weapon query:<name>` |
+| Armor | `/arkse armor query:<name>` |
+| Structure | `/arkse structure query:<name>` |
+| Consumable | `/arkse consumable query:<name>` |
+| Resource | `/arkse resource query:<name>` |
+| Item | `/arkse item query:<name>` |
+
+Plus `/arkse search query:<text>`, `/arkse random`, `/arkse info`, `/arkse status` and `/arkse sync` (moderator).
+
+### `/arksa` — ARK: Survival Ascended
+
+_shares the ARK Wiki catalog with ARK: Survival Evolved (the wiki documents both games together)._
+
+| Kind | Command |
+| --- | --- |
+| Creature | `/arksa creature query:<name>` |
+| Weapon | `/arksa weapon query:<name>` |
+| Armor | `/arksa armor query:<name>` |
+| Structure | `/arksa structure query:<name>` |
+| Consumable | `/arksa consumable query:<name>` |
+| Resource | `/arksa resource query:<name>` |
+| Item | `/arksa item query:<name>` |
+
+Plus `/arksa search query:<text>`, `/arksa random`, `/arksa info`, `/arksa status` and `/arksa sync` (moderator).
+
+### `/repo` — R.E.P.O.
+
+| Kind | Command |
+| --- | --- |
+| Enemy | `/repo enemy query:<name>` |
+| Location | `/repo location query:<name>` |
+| Valuable | `/repo valuable query:<name>` |
+| Item | `/repo item query:<name>` |
+
+Plus `/repo search query:<text>`, `/repo random`, `/repo info`, `/repo status` and `/repo sync` (moderator).
+
+### `/civ6` — Sid Meier's Civilization VI
+
+| Kind | Command |
+| --- | --- |
+| Leader | `/civ6 leader query:<name>` |
+| Civilization | `/civ6 civilization query:<name>` |
+| Unit | `/civ6 unit query:<name>` |
+| Building | `/civ6 building query:<name>` |
+| Wonder | `/civ6 wonder query:<name>` |
+| District | `/civ6 district query:<name>` |
+| Technology | `/civ6 technology query:<name>` |
+| Civic | `/civ6 civic query:<name>` |
+| Government | `/civ6 government query:<name>` |
+| Resource | `/civ6 resource query:<name>` |
+
+Plus `/civ6 search query:<text>`, `/civ6 random`, `/civ6 info`, `/civ6 status` and `/civ6 sync` (moderator).
 
 ## Tags
 

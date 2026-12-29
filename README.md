@@ -314,14 +314,21 @@ Security policy and the implemented control baseline are documented in
 
 ## Licence
 
-This project is licensed under the **GNU General Public License v3.0** (code only). The Palworld catalog data used by the `/palworld`
-commands is downloaded at runtime from **PalSphere** (https://palsphere.app) and is
-not redistributed with this repository; it is licensed for non-commercial use with
-attribution, and Palworld is © Pocketpair, Inc. The Once Human `/oncehuman` commands read the
-community wiki on Fandom through its MediaWiki API (CC BY-SA); parsed records are cached at
-runtime, extracts stay short, and every response links the source page. Once Human is
-© Starline Studio / NetEase Games.
+This project is licensed under the **GNU General Public License v3.0** (code only)
 (`GPL-3.0`). The full text is in [`LICENSE`](LICENSE).
+
+Game catalog data is fetched at runtime and never redistributed with this repository:
+
+- **Palworld** — `/palworld` reads the PalSphere datasets (https://palsphere.app), licensed
+  for non-commercial use with attribution; Palworld is © Pocketpair, Inc.
+- **Once Human** — `/oncehuman` reads the community wiki on Fandom through its MediaWiki API
+  (CC BY-SA); parsed records are cached at runtime, extracts stay short, and every response
+  links the source page. Once Human is © Starry Studio / NetEase Games.
+- **Rainbow 6 Siege, GTA V, Skyrim, ARK, R.E.P.O., Civilization VI** — the `/<game>` commands
+  read each game's community wiki through its MediaWiki API: Rainbow Six Wiki, GTA Wiki, Elder
+  Scrolls Wiki, Civilization Wiki and R.E.P.O. Wiki are CC BY-SA, the ARK Wiki is CC BY-NC-SA.
+  Parsed records are cached at runtime and every response links the source page and carries the
+  wiki attribution.
 
 ```text
 SPDX-License-Identifier: GPL-3.0-only
