@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Local thumbnail cache for the wiki game catalogs: a rebuild now downloads a 128 px rendition of each
+  record's infobox image into `DATA_DIR/storage/thumbs/<game>/`, and `/<game> <kind>` plus `/<game> random`
+  attach the cached file to the reply (source link still opens the full-size wiki image). Incremental —
+  only pending images are fetched, and a changed infobox image resets its row. Knobs: `GAME_DATA_THUMBS`
+  (default on) and `GAME_DATA_THUMB_WIDTH` (default 128, 48-320). New `app/thumbs.py`,
+  `MediaWikiClient.imageinfo()`, `scripts/sync_thumbs.py` backfill CLI, 9 tests.
+
 - Docs: added the wiki's **Game Data** page (`wiki/Game-Data.md`) covering all nine datasets, their sources
   and licences, the lookup/response rules, refresh modes, monthly rebuild, `/admin/gamedata` panels, env
   vars and how to add a game; linked it from Home, the sidebar and the Web Admin page; added explicit

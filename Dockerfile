@@ -31,6 +31,7 @@ COPY webui /app/webui
 COPY dnd /app/dnd
 COPY scripts/entrypoint.sh /app/entrypoint.sh
 COPY scripts/migrate_db.sh /app/scripts/migrate_db.sh
+COPY scripts/sync_thumbs.py /app/scripts/sync_thumbs.py
 COPY static/ /app/webui/static/
 COPY wiki /app/wiki
 RUN mkdir -p /app/data /logs /app/scripts \

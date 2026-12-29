@@ -7274,13 +7274,31 @@ def monitor_due(last_checked_at: object, interval_seconds: object) -> bool:
     return datetime.now(UTC) >= (last_checked + timedelta(seconds=interval))
 
 
-async def reply_ephemeral(interaction: discord.Interaction, message: str, *, ephemeral: bool | None = None) -> None:
+async def reply_ephemeral(
+    interaction: discord.Interaction,
+    message: str,
+    *,
+    ephemeral: bool | None = None,
+    file: discord.File | None = None,
+) -> None:
     is_ephemeral = COMMAND_RESPONSES_EPHEMERAL if ephemeral is None else ephemeral
-    try:
+
+    async def _send(attach: discord.File | None) -> None:
+        extra: dict = {"file": attach} if attach is not None else {}
         if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=is_ephemeral)
+            await interaction.followup.send(message, ephemeral=is_ephemeral, **extra)
         else:
-            await interaction.response.send_message(message, ephemeral=is_ephemeral)
+            await interaction.response.send_message(message, ephemeral=is_ephemeral, **extra)
+
+    try:
+        try:
+            await _send(file)
+        except discord.HTTPException:
+            if file is None:
+                raise
+            # An attachment Discord refused (size, type, expired upload) must never cost the reply.
+            logger.warning("Falling back to a text-only reply after an attachment error.")
+            await _send(None)
     except discord.NotFound:
         try:
             await interaction.followup.send(message, ephemeral=is_ephemeral)
@@ -9062,6 +9080,17 @@ async def ensure_wiki_game_ready(interaction: discord.Interaction, db: wg.WikiGa
     return False
 
 
+def wiki_thumb_file(db: wg.WikiGameDatabase, entity: dict) -> discord.File | None:
+    """Local thumbnail attachment for a wiki record, when the cache has one."""
+    path = db.thumb_path(entity)
+    if not path:
+        return None
+    try:
+        return discord.File(path, filename=f"thumb{os.path.splitext(path)[1] or '.png'}")
+    except OSError:
+        return None
+
+
 async def wiki_game_lookup(
     interaction: discord.Interaction,
     *,
@@ -9104,7 +9133,7 @@ async def wiki_game_lookup(
             await reply_ephemeral(interaction, f"{kind.emoji} No {kind.label.lower()} found for `{needle}`. Try `/{spec.key} search`.")
         await log_interaction(interaction, action=command_key, reason=f"not found: {truncate_log_text(needle)}", success=False)
         return
-    await reply_ephemeral(interaction, wg.format_entity(entity, spec))
+    await reply_ephemeral(interaction, wg.format_entity(entity, spec), file=wiki_thumb_file(db, entity))
     await log_interaction(interaction, action=command_key, reason=truncate_log_text(str(entity.get("name"))), success=True)
 
 
@@ -9168,7 +9197,7 @@ def register_wiki_game_commands(spec: wg.GameSpec, db: wg.WikiGameDatabase) -> a
         if entity is None:
             await reply_ephemeral(interaction, f"{spec.emoji} The {spec.label} index is empty right now.")
             return
-        await reply_ephemeral(interaction, wg.format_entity(entity, spec))
+        await reply_ephemeral(interaction, wg.format_entity(entity, spec), file=wiki_thumb_file(db, entity))
         await log_interaction(interaction, action=command_key, reason=truncate_log_text(str(entity.get("name"))), success=True)
 
     async def _info(interaction: discord.Interaction) -> None:

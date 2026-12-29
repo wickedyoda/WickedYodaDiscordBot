@@ -24,7 +24,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
-from app import cardfmt
+from app import cardfmt, thumbs
 from app.wikiindex import WikiIndexStore
 from app.wikitext import MediaWikiClient, _clip, extract_summary, normalize_name, parse_params, strip_markup, template_spans
 
@@ -469,6 +469,7 @@ class WikiGameDatabase(WikiIndexStore):
         self._status = "pending"
         self._status_detail = ""
         self.kind_by_key = {kind.key: kind for kind in spec.kinds}
+        self.thumbs_dir = os.path.join(os.path.dirname(self.db_path) or ".", "thumbs", spec.key)
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
 
     # ------------------------------------------------------------------ plumbing
@@ -641,6 +642,7 @@ class WikiGameDatabase(WikiIndexStore):
             )
             rows: list[tuple] = []
             counts: dict[str, int] = {}
+            thumb_sources: dict[str, str] = {}
             latest = ""
             for title, record in (payload.get("pages") or {}).items():
                 kind = kind_of.get(str(title), "")
@@ -649,6 +651,7 @@ class WikiGameDatabase(WikiIndexStore):
                 wikitext = expand_shorthand(str(record.get("wikitext") or ""), self.spec)
                 spec = self.kind_by_key.get(kind)
                 _, fields = parse_template(wikitext, spec.templates if spec else ())
+                image_name = thumbs.image_file_name(fields)
                 summary = extract_summary(wikitext)
                 name = _display_name(str(title), self.spec)
                 if not name:
@@ -675,6 +678,8 @@ class WikiGameDatabase(WikiIndexStore):
                         searchable,
                     )
                 )
+                if image_name:
+                    thumb_sources[str(title)] = image_name
                 counts[kind] = counts.get(kind, 0) + 1
                 latest = max(latest, str(record.get("revision") or ""))
             conn.executemany(
@@ -685,6 +690,7 @@ class WikiGameDatabase(WikiIndexStore):
                 """,
                 rows,
             )
+            thumbs.register_thumb_sources(conn, thumb_sources)
             conn.executemany(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 [
@@ -725,13 +731,25 @@ class WikiGameDatabase(WikiIndexStore):
             marker = self.upstream_marker()
             if marker:
                 self.set_meta("upstream_marker", marker)
+            thumb_info = self._sync_thumbs()
             self._status = "ready"
             self._status_detail = ""
-            return {"status": "ok", "counts": counts, **self.stats()}
+            return {"status": "ok", "counts": counts, "thumbnails": thumb_info, **self.stats()}
         except Exception as exc:  # noqa: BLE001 - surface the failure to the refresh registry
             self._status = "error"
             self._status_detail = _clip(str(exc), 200)
             return {"status": "error", "error": str(exc)}
+
+    def _sync_thumbs(self) -> dict:
+        """Download any pending thumbnails; never fails a refresh."""
+        try:
+            return thumbs.sync_thumbnails(self)
+        except Exception as exc:  # noqa: BLE001 - thumbnails are best-effort
+            return {"status": "error", "error": _clip(str(exc), 160), "stored": 0}
+
+    def thumb_path(self, entity: dict) -> str | None:
+        """Local thumbnail for a record (``None`` when the cache has none)."""
+        return thumbs.thumb_path(self, str(entity.get("title") or entity.get("name") or ""))
 
     def upstream_marker(self) -> str:
         """Cheap freshness probe: newest main-namespace revision timestamp."""
@@ -755,6 +773,7 @@ class WikiGameDatabase(WikiIndexStore):
             "collected_at": int(meta.get("collected_at") or 0),
             "latest_revision": meta.get("latest_revision", ""),
             "upstream_marker": meta.get("upstream_marker", ""),
+            "thumbs_cached": thumbs.cached_count(self._connect()),
             "game_version": self.spec.label,
         }
 
