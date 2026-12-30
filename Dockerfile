@@ -1,4 +1,4 @@
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9 AS base
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
@@ -12,17 +12,17 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
     # setuptools copy; scanners (Trivy) read it as an installed package and
     # report CVE-2025-47273 against a version that is not present. Drop the
     # inaccurate entry so vulnerability scans reflect reality.
-    && sed -i '/^setuptools==/d' /usr/local/lib/python3.12/site-packages/pip/_vendor/vendor.txt
+    && sed -i '/^setuptools==/d' /usr/local/lib/python3*/site-packages/pip/_vendor/vendor.txt
 
 FROM base AS deps
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade "pip>=26.1.2" \
     && pip install --no-cache-dir -r requirements.txt \
-    && sed -i '/^setuptools==/d' /usr/local/lib/python3.12/site-packages/pip/_vendor/vendor.txt \
-    && python -c "import json,pathlib;p=pathlib.Path('/usr/local/lib/python3.12/site-packages/pip/_vendor/bom.cdx.json');d=json.loads(p.read_text());d['components']=[c for c in d.get('components',[]) if c.get('name')!='setuptools'];p.write_text(json.dumps(d,indent=2)+chr(10))" 2>/dev/null || true
+    && sed -i '/^setuptools==/d' /usr/local/lib/python3*/site-packages/pip/_vendor/vendor.txt \
+    && python -c "import json,pathlib,sysconfig;p=pathlib.Path(sysconfig.get_paths()['purelib'])/'pip/_vendor/bom.cdx.json';d=json.loads(p.read_text());d['components']=[c for c in d.get('components',[]) if c.get('name')!='setuptools'];p.write_text(json.dumps(d,indent=2)+chr(10))" 2>/dev/null || true
 
 FROM base AS runtime
-COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
+COPY --from=deps /usr/local/lib/ /usr/local/lib/
 COPY --from=deps /usr/local/bin /usr/local/bin
 COPY bot.py ./
 COPY app /app/app

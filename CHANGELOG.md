@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Docker: base image bumped to Python 3.15 (`python:3.15-slim`, Debian 13), and the Dockerfile no longer
+  hard-codes `python3.12` paths (pip vendor scrub uses a glob / `sysconfig`, runtime copies `/usr/local/lib`),
+  so future base bumps don't break the build. CI `verify` now runs on 3.15 to match the image; the full suite
+  (329 tests) passes on 3.15.3 with discord.py 2.7.1.
+
 - Local thumbnail cache for the wiki game catalogs: a rebuild now downloads a 128 px rendition of each
   record's infobox image into `DATA_DIR/storage/thumbs/<game>/`, and `/<game> <kind>` plus `/<game> random`
   attach the cached file to the reply (source link still opens the full-size wiki image). Incremental —
